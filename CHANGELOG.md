@@ -9,6 +9,28 @@ A **small fix** bumps the last number (`v2.1` → `v2.1.1`).
 
 ---
 
+## v2.3.1 · 2026-11-30 · "How big is it?" when posting a fixed-price project
+
+**By:** aiteam27-maker with Claude Code
+**Why:** If a client skipped "Estimated hours", the form guessed them as budget ÷ the typical
+freelancer rate. Every fixed-price project then had a budget of about the typical rate per hour,
+whatever its size, so the budget-fit part of the match score (20%) only asked "is this freelancer
+cheaper than average?" instead of "do they fit this budget?". The guessed hours also showed on
+the project page as if the client had estimated them.
+
+**Changed** (`gigwise/frontend/index.html`)
+- Step 2 of posting asks **How big is it?** for fixed-price projects: Small (under a week, about
+  20 hrs), Medium (2–4 weeks, about 80 hrs) or Large (1–3 months, about 250 hrs). It fills in the
+  estimated hours and project length under More options; typing your own hours overrides it.
+- A fixed-price project can't be posted without a size or hours, so hours are never guessed.
+- The budget hint now shows the real budget per hour for the chosen size, and how many available
+  freelancers charge that or less.
+
+The match formula itself is unchanged (frontend and backend still identical). Hourly projects
+are unaffected: they already use the hourly rate the client enters.
+
+---
+
 ## v2.3 · 2026-11-28 · Edit or delete a project; freelancers can back out
 
 **By:** aiteam27-maker with Claude Code
