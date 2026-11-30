@@ -1338,6 +1338,7 @@ function vLanding(){
   <div class="hx-list hx-match" id="hxm" data-t="match"></div>
  </div></div>
  </div>
+ ${isVisitor()?`<p class="hx-demo">Just looking? <button onclick="tryDemo()">Try the demo</button></p>`:''}
  </div>
  </section>
  <section class="hx-cats" aria-label="Browse by category"><div class="hx-track">${CATS.map(cat).join('')}<span aria-hidden="true" class="hx-dup">${CATS.map(cat).join('').replace(/<button /g,'<button tabindex="-1" ')}</span></div></section>
@@ -2179,7 +2180,8 @@ function authSheet(mode,note){
   ${up?'<p class="xs mute" style="margin:10px 0 0;text-align:center">By creating an account you agree to the <a href="terms.html" target="_blank">Terms</a> and <a href="privacy.html" target="_blank">Privacy Policy</a>.</p>':''}
  </form>
  <div class="row between sm" style="margin-top:14px">${up?`<span class="mute">Already have an account? <button class="link" onclick="authSheet('login')">Log in</button></span>`
-  :`<button class="link" onclick="forgotPw()">Forgot password?</button><span class="mute">New here? <button class="link" onclick="authSheet('signup')">Sign up</button></span>`}</div>`)}
+  :`<button class="link" onclick="forgotPw()">Forgot password?</button><span class="mute">New here? <button class="link" onclick="authSheet('signup')">Sign up</button></span>`}</div>
+ ${inDemo()?'':`<div class="auth-demo"><span>Just looking around?</span><button class="btn plain sm" onclick="tryDemo()">Try the demo</button></div>`}`)}
 function authMsg(m,ok){const el=$('#autherr');if(el){el.innerHTML=m;el.classList.toggle('ok',!!ok)}}
 function authBusy(f,on){const b=f&&f.querySelector('button.btn');if(b){b.disabled=on;b.style.opacity=on?.6:''}}
 function niceAuthError(e){const m=(e&&e.message)||'';
