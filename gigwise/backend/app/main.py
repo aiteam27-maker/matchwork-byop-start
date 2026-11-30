@@ -466,10 +466,8 @@ def get_project(project_id: str):
     return {**p, "proposal_count": count + p["extra_proposals"], "connects_cost": matching.connects_cost(p)}
 
 
-@app.post("/projects", status_code=201, tags=["projects"])
-def create_project(body: ProjectIn):
-    """Post a project as yourself (the demo client in the demo). Returns the project and its ranked matches."""
-    client, freelancers = parallel(me_client, all_freelancers)
+def project_fields(body: ProjectIn, freelancers: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Check a posted or edited project and turn it into table columns (same rules for both)."""
     if body.type == "fixed":
         if not body.budget:
             raise HTTPException(422, "Fixed-price projects need a budget")
@@ -488,8 +486,8 @@ def create_project(body: ProjectIn):
         skills = matching.detect_skills(f"{body.title} {body.description}", freelancers)
         if not skills:
             raise HTTPException(422, "Couldn't detect skills from the description. Add at least one skill.")
-    row = {
-        "client_id": client["id"], "world": world(), "title": body.title.strip(), "description": body.description.strip(),
+    return {
+        "title": body.title.strip(), "description": body.description.strip(),
         "skills": skills, "skills_auto": auto, "type": body.type, "budget": budget,
         "rate_min": body.rate_min if body.type == "hourly" else None,
         "rate_max": body.rate_max if body.type == "hourly" else None,
@@ -498,8 +496,66 @@ def create_project(body: ProjectIn):
         "questions": [q.strip() for q in body.questions if q.strip()][:3],
         "category": body.category if body.category else matching.category_of(skills),
     }
+
+
+@app.post("/projects", status_code=201, tags=["projects"])
+def create_project(body: ProjectIn):
+    """Post a project as yourself (the demo client in the demo). Returns the project and its ranked matches."""
+    client, freelancers = parallel(me_client, all_freelancers)
+    row = {"client_id": client["id"], "world": world(), **project_fields(body, freelancers)}
     p = rows(db().table("projects").insert(row))[0]
     return {"project": p, "matches": matching.rank_freelancers(p, freelancers)}
+
+
+@app.put("/projects/{project_id}", tags=["projects"])
+def edit_project(project_id: str, body: ProjectIn):
+    """Change your own project while nobody has been hired for it (same checks as posting).
+    Once freelancers have sent proposals, the screening questions stay as they are, because those
+    proposals answer them. Everyone who applied or was invited is told about the change."""
+    p, freelancers = parallel(lambda: own_project(project_id), all_freelancers)
+    contracts = rows(db().table("contracts").select("id").eq("project_id", p["id"]))
+    if p["status"] != "open" or contracts:
+        raise HTTPException(409, "You've hired someone for this project, so it can't be edited")
+    changes = project_fields(body, freelancers)
+    proposals, threads = parallel(
+        lambda: rows(db().table("proposals").select("freelancer_id").eq("project_id", p["id"])),
+        lambda: rows(db().table("threads").select("freelancer_id").eq("project_id", p["id"])))
+    if proposals and changes["questions"] != (p.get("questions") or []):
+        raise HTTPException(409, "Freelancers have already answered your screening questions, so they can't be changed")
+    updated = rows(db().table("projects").update(changes).eq("id", p["id"]))[0]
+    for fid in {q["freelancer_id"] for q in proposals} | {t["freelancer_id"] for t in threads}:
+        notify("freelancer", fid, f"The client updated “{updated['title']}”", f"#/project/{p['id']}")
+    return {"project": updated, "matches": matching.rank_freelancers(updated, freelancers)}
+
+
+@app.delete("/projects/{project_id}", tags=["projects"])
+def delete_project(project_id: str):
+    """Delete your own project while nobody has been hired for it. A project with a contract keeps
+    its history (work, milestones and reviews belong to the freelancer too), so it can't be deleted.
+    Freelancers who applied get their Connects back and a notification."""
+    p = own_project(project_id)
+    contracts = rows(db().table("contracts").select("id").eq("project_id", p["id"]))
+    if p["status"] != "open" or contracts:
+        raise HTTPException(409, "You've hired someone for this project, so it can't be deleted")
+    proposals, threads = parallel(
+        lambda: rows(db().table("proposals").select("*").eq("project_id", p["id"])),
+        lambda: rows(db().table("threads").select("id, freelancer_id").eq("project_id", p["id"])))
+    # Give back the Connects each applicant spent, and tell everyone who applied or was invited.
+    for q in proposals:
+        if q.get("connects_spent"):
+            f = one("freelancers", q["freelancer_id"], "Freelancer")
+            db().table("freelancers").update({"connects": f["connects"] + q["connects_spent"]}).eq("id", f["id"]).execute()
+    told = {q["freelancer_id"] for q in proposals} | {t["freelancer_id"] for t in threads}
+    for fid in told:
+        notify("freelancer", fid, f"“{p['title']}” was deleted by the client", "#/projects")
+    # The database cascades these too; deleting them here keeps it correct whatever the table settings.
+    thread_ids = [t["id"] for t in threads]
+    if thread_ids:
+        db().table("messages").delete().in_("thread_id", thread_ids).execute()
+    for table in ("offers", "proposals", "threads", "saved_jobs"):
+        db().table(table).delete().eq("project_id", p["id"]).execute()
+    db().table("projects").delete().eq("id", p["id"]).execute()
+    return {"deleted": p["id"], "freelancers_told": len(told)}
 
 
 @app.get("/projects/{project_id}/matches", tags=["matching"])
@@ -1052,6 +1108,36 @@ def end_contract(contract_id: str, body: EndIn):
              lambda: (notify("freelancer", f["id"], message, f"#/contract/{c['id']}") if body.role == "client"
                       else notify("client", p["client_id"], message, f"#/contract/{c['id']}")))
     return get_contract(contract_id)
+
+
+@app.post("/contracts/{contract_id}/back-out", tags=["contracts"])
+def back_out(contract_id: str, body: FreelancerAction):
+    """The freelancer changes their mind after accepting, before delivering anything. The contract is
+    cancelled (not ended: there's no work to review) and the project opens again so the client can hire
+    someone else. Once a milestone has been submitted or approved, use End contract instead."""
+    c = one("contracts", contract_id, "Contract")
+    p, f, ms = parallel(lambda: one("projects", c["project_id"], "Project"),
+                        lambda: one("freelancers", c["freelancer_id"], "Freelancer"),
+                        lambda: rows(db().table("milestones").select("status").eq("contract_id", c["id"])))
+    check_role("freelancer", p, c, body.freelancer_id)
+    if c["status"] != "active":
+        raise HTTPException(409, "This contract has already ended")
+    if any(m["status"] in ("submitted", "approved") for m in ms):
+        raise HTTPException(409, "You've already delivered work on this contract. End the contract instead.")
+    client = one("clients", p["client_id"], "Client")
+    db().table("milestones").delete().eq("contract_id", c["id"]).execute()
+    db().table("contracts").delete().eq("id", c["id"]).execute()
+    parallel(
+        lambda: db().table("projects").update({"status": "open", "hired_freelancer_id": None}).eq("id", p["id"]).execute(),
+        lambda: db().table("clients").update({"hires": max(0, int(client["hires"] or 0) - 1)}).eq("id", client["id"]).execute(),
+        lambda: (db().table("offers").update({"status": "withdrawn"}).eq("id", c["offer_id"]).execute() if c.get("offer_id") else None),
+        lambda: db().table("proposals").update({"status": "withdrawn"}).eq("project_id", p["id"]).eq("freelancer_id", f["id"]).execute(),
+        lambda: thread_note(p["id"], f["id"], ("system", f"{f['name']} backed out. The project is open again.")),
+        lambda: notify("client", p["client_id"], f"{f['name']} backed out of “{p['title']}”. It's open again, so you can hire someone else.",
+                       f"#/proposals/{p['id']}"),
+        lambda: log_event("backed_out", p, f),
+    )
+    return {"backed_out": c["id"], "project": p["id"]}
 
 
 @app.post("/contracts/{contract_id}/reviews", status_code=201, tags=["contracts"])

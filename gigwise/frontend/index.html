@@ -872,6 +872,12 @@ body.on-landing:not(.scrolled) #hdr{background:rgba(14,12,10,.72);backdrop-filte
 .hx-demo button{color:#fff;font:inherit;background:none;border:0;border-bottom:1px solid rgba(255,255,255,.6);padding:0 0 1px;cursor:pointer}
 .hx-demo button:hover{border-bottom-color:#fff}
 .acct-email{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* phone header: keep the theme, alerts, Client/Freelancer and Log out on screen */
+@media (max-width:640px){.hdr-r{gap:4px;flex-wrap:wrap;justify-content:flex-end}.hdr-r .icon-btn{width:32px;height:32px}.hdr-r .seg.sm button{padding:4px 7px;font-size:10px;letter-spacing:.04em}.hdr-r>.btn.sm{padding:5px 9px;font-size:12.5px}}
+.psum{position:relative}
+.psum-del{position:absolute;right:20px;bottom:16px;display:flex;gap:16px}
+.pc-no{color:var(--mute)!important}
+@media (max-width:640px){.psum{padding-bottom:44px}}
 </style>
 </head>
 <body>
@@ -1094,7 +1100,7 @@ const connCost=p=>p.budget<1000?2:p.budget<5000?4:6;
 // Badges are shown to help clients compare, but are NOT part of the match score.
 function badges(f){const b=[];if(f.jss)b.push(['jss',f.jss+'% Job Success']);if(f.jss>=90&&f.jobs>=40&&f.rating>=4.8)b.push(['','Top Rated Plus']);else if(f.jss>=90&&f.jobs>=15&&f.rating>=4.7)b.push(['','Top Rated']);else if(f.jobs<10&&(!f.rating||f.rating>=4.5))b.push(['rise','Rising Talent']);return b}
 const bdgs=(f,noJss)=>{const b=badges(f).filter(x=>!noJss||x[0]!=='jss');return b.length?`<span class="badges">${b.map(([c,t])=>`<span class="bdg ${c}">${t}</span>`).join('')}</span>`:''};
-function clientStats(p){if(p.owner!=='me')return{r:p.cr||null,n:p.cn||0};const rs=D.reviews.filter(x=>x.dir==='f2c').map(x=>x.r),all=[4.8,5,4.9,5].concat(rs);return{r:Math.round(all.reduce((a,b)=>a+b,0)/all.length*10)/10,n:3+D.contracts.length}}
+function clientStats(p){if(p.owner!=='me')return{r:p.cr||null,n:p.cn||0};if(REAL()){const rs=D.reviews.filter(x=>x.dir==='f2c').map(x=>x.r);return{r:rs.length?Math.round(rs.reduce((a,b)=>a+b,0)/rs.length*10)/10:null,n:D.contracts.length}}const rs=D.reviews.filter(x=>x.dir==='f2c').map(x=>x.r),all=[4.8,5,4.9,5].concat(rs);return{r:Math.round(all.reduce((a,b)=>a+b,0)/all.length*10)/10,n:3+D.contracts.length}}
 const cname=p=>p.client.replace(' (you)','');
 const pmeta=(p,n)=>`<span>${btxt(p)}</span><span><b>${p.hours}</b> hrs est.${p.type==='fixed'?` (≈$${Math.round(p.budget/p.hours)}/hr)`:''}</span>${p.level?`<span>${esc(p.level)}</span>`:''}${p.duration?`<span>${esc(p.duration)}</span>`:''}<span>Deadline <b>${fdate(p.deadline)}</b></span>${n!=null?`<span>Proposals <b>${n}</b></span>`:''}`;
 const skillChips=m=>m.matched.map(s=>`<span class="chip ok" title="Has this skill">${esc(s)}</span>`).join('')+m.missing.map(s=>`<span class="chip miss" title="Missing skill">${esc(s)}</span>`).join('');
@@ -1127,6 +1133,7 @@ function render(){
  if(S.notesOpen&&S.lastRoute!==rk)S.notesOpen=false;
  const changed=S.lastRoute!==rk;
  if(changed&&r==='post'){S.postStart=NOW();if(!S.draft)S.draft={};}
+ if(r!=='post')S.editing=null;
  if(changed&&r==='me'&&!(S.me&&S.me.isNew&&S.me.keep)){S.me=null}
  if(S.me)S.me.keep=false;
  let h;
@@ -1323,7 +1330,6 @@ function vLanding(){
   <div class="hx-list hx-match" id="hxm" data-t="match"></div>
  </div></div>
  </div>
- ${AUTH.enabled&&!REAL()?`<p class="hx-demo">Just looking? <button onclick="tryDemo()">Try the demo</button></p>`:''}
  </div>
  </section>
  <section class="hx-cats" aria-label="Browse by category"><div class="hx-track">${CATS.map(cat).join('')}<span aria-hidden="true" class="hx-dup">${CATS.map(cat).join('').replace(/<button /g,'<button tabindex="-1" ')}</span></div></section>
@@ -1336,7 +1342,13 @@ function vLanding(){
  <section class="hx-end rv"><h2>Got something that <em>needs doing?</em></h2><button class="btn" onclick="startPost('')">Post a project</button></section>
  </div>`;
 }
-function startPost(q){q=(q||'').trim();S.postSkills=[];if(EX[q]){const e=EX[q];S.draft={type:'fixed',title:e.title,desc:e.desc,budget:e.budget,hours:e.hours,deadline:isoIn(e.days),level:'Intermediate',duration:'1 to 3 months',questions:[QSUG[catOf(detect(e.title+' '+e.desc))]||QSUG.Other]}}else S.draft=q?{title:q.length<70?q.charAt(0).toUpperCase()+q.slice(1):'',desc:q.length>=70?q:''}:{};D.ui.role='client';save();closeSheet();S.lastRoute=null;go('#/post')}
+function editProject(pid){
+ const p=pj(pid);if(!p||!canDelete(p))return toast("You've hired someone for this project, so it can't be edited");
+ S.editing=pid;S.postSkills=p.auto?[]:p.skills.slice();S.ppMore=true;
+ S.draft={type:p.type,title:p.title,desc:p.desc,budget:p.type==='fixed'?p.budget:'',rateMin:p.rateMin||'',rateMax:p.rateMax||'',hours:p.hours,deadline:p.deadline||'',level:p.level,duration:p.duration,questions:(p.questions||[]).slice(),cat:p.cat||''};
+ S.lastRoute=null;go('#/post');
+}
+function startPost(q){S.editing=null;q=(q||'').trim();S.postSkills=[];if(EX[q]){const e=EX[q];S.draft={type:'fixed',title:e.title,desc:e.desc,budget:e.budget,hours:e.hours,deadline:isoIn(e.days),level:'Intermediate',duration:'1 to 3 months',questions:[QSUG[catOf(detect(e.title+' '+e.desc))]||QSUG.Other]}}else S.draft=q?{title:q.length<70?q.charAt(0).toUpperCase()+q.slice(1):'',desc:q.length>=70?q:''}:{};D.ui.role='client';save();closeSheet();S.lastRoute=null;go('#/post')}
 function fCard(f,m){
  return `<article class="fcard">
  <div class="fc-who">${av(f,52)}<div style="min-width:0"><a class="fc-name" href="#/profile/${f.id}">${esc(f.name)}</a><div class="mute sm">${esc(f.title)}</div><div class="mute xs" style="margin-top:4px">${esc(f.loc)}</div></div></div>
@@ -1348,7 +1360,7 @@ function fCard(f,m){
 /* ============ POST A PROJECT ============ */
 function vPost(){
  const d=S.draft||{},ty=d.type||'fixed';
- return `<div class="wrap narrow page"><div class="ph"><div><h1>Post a project</h1><p class="mute">Two questions, then your shortlist.</p></div><button class="btn plain sm" onclick="fillExample()">Try an example</button></div>
+ return `<div class="wrap narrow page"><div class="ph">${S.editing?`<div><h1>Edit project</h1><p class="mute">Anyone who applied or was invited will be told about the change.</p></div>`:`<div><h1>Post a project</h1><p class="mute">Two questions, then your shortlist.</p></div><button class="btn plain sm" onclick="fillExample()">Try an example</button>`}</div>
  <div class="pp">
  <section class="pp-step"><span class="pp-n">1</span><div class="pp-body">
   <h2>What do you need?</h2>
@@ -1374,10 +1386,10 @@ function vPost(){
  <div class="grid3">${ty==='hourly'?`<label>Lowest hourly rate<input id="f_rmin" type="number" min="5" value="${esc(d.rateMin||'')}" placeholder="Auto" oninput="S.draft.rateMin=this.value;rateHint()"></label>`:''}<label>Estimated hours<input id="f_hours" type="number" min="1" value="${esc(d.hours||'')}" placeholder="Auto" oninput="S.draft.hours=this.value;rateHint()"></label><label>Deadline<input id="f_deadline" type="date" min="${isoIn(1)}" value="${esc(d.deadline||'')}" oninput="S.draft.deadline=this.value"></label></div>
  <div class="grid2"><label>Experience level<select id="f_level" onchange="S.draft.level=this.value">${LEVELS.map(l=>`<option ${(d.level||'Intermediate')===l?'selected':''}>${l}</option>`).join('')}</select></label><label>Project length<select id="f_len" onchange="S.draft.duration=this.value">${LENS.map(l=>`<option ${(d.duration||'1 to 3 months')===l?'selected':''}>${l}</option>`).join('')}</select></label></div>
  <div class="lbl">Screening questions <span class="mute sm" style="font-weight:400">optional, up to 3</span></div>
- <div>${(d.questions||[]).map((q,i)=>`<div class="row" style="flex-wrap:nowrap;margin-bottom:8px"><input value="${esc(q)}" aria-label="Question ${i+1}" oninput="S.draft.questions[${i}]=this.value"><button type="button" class="btn danger sm" onclick="S.draft.questions.splice(${i},1);render()">Remove</button></div>`).join('')}
- ${(d.questions||[]).length<3?`<div class="row"><button type="button" class="btn plain sm" onclick="(S.draft.questions=S.draft.questions||[]).push('');render()">Add question</button><button type="button" class="link sm" onclick="suggestQ()">Suggest one</button></div>`:''}</div>
+ ${S.editing&&propsOf(S.editing).length?`<div class="hint">Freelancers have already answered these, so they stay as they are.${(d.questions||[]).length?'<br>'+d.questions.map(q=>'· '+esc(q)).join('<br>'):' (none)'}</div>`:`<div>${(d.questions||[]).map((q,i)=>`<div class="row" style="flex-wrap:nowrap;margin-bottom:8px"><input value="${esc(q)}" aria-label="Question ${i+1}" oninput="S.draft.questions[${i}]=this.value"><button type="button" class="btn danger sm" onclick="S.draft.questions.splice(${i},1);render()">Remove</button></div>`).join('')}
+ ${(d.questions||[]).length<3?`<div class="row"><button type="button" class="btn plain sm" onclick="(S.draft.questions=S.draft.questions||[]).push('');render()">Add question</button><button type="button" class="link sm" onclick="suggestQ()">Suggest one</button></div>`:''}</div>`}
  </div></details>
- <div class="pp-go"><button class="btn plain" onclick="go('#/client')">Cancel</button><button class="btn" onclick="postProject()">Post and see matches</button></div>
+ <div class="pp-go"><button class="btn plain" onclick="go(S.editing?'#/matches/'+S.editing:'#/client')">Cancel</button><button class="btn" onclick="postProject()">${S.editing?'Save changes':'Post and see matches'}</button></div>
  </div></div>`;
 }
 function setBudget(v){S.draft.budget=v;const i=$('#f_budget');if(i){i.value=v;i.focus()}rateHint()}
@@ -1435,10 +1447,20 @@ function postProject(){
  if(!skills.length){skills=detect(title+' '+desc);auto=true}
  if(!skills.length){ppMore();return toast('Tell us a bit more, or pick a skill under More options')}
  const questions=(S.draft.questions||[]).map(q=>String(q||'').trim()).filter(Boolean).slice(0,3),category=S.draft.cat||null;
+ if(S.editing)return saveEdit({title,desc,skills,auto,type,budget,rateMin,rateMax,hours,deadline,questions,category,level:g('f_level').value,duration:g('f_len').value});
  if(API.on){const took=Math.max(1,Math.round((NOW()-S.postStart)/1000));return act(()=>api('POST','/projects',{title,description:desc,skills:S.postSkills.slice(),type,budget:type==='fixed'?budget:null,rate_min:type==='hourly'?rateMin:null,rate_max:type==='hourly'?rateMax:null,hours,level:g('f_level').value,duration:g('f_len').value,deadline:deadline||null,questions,category}),r=>{API.took[r.project.id]=took;const lp=pj(r.project.id);if(lp)lp.took=took;S.draft=null;S.postSkills=[];go('#/matches/'+r.project.id);simulateProposals(r.project.id)})}
  const p={id:'p'+(++D.seq),title,desc,skills,auto,type,budget:type==='hourly'?rateMax*hours:budget,rateMin,rateMax,hours,deadline,level:g('f_level').value,duration:g('f_len').value,questions,cat:category||catOf(skills),owner:'me',client:'Pulse Fit (you)',status:'open',ts:NOW(),took:Math.max(1,Math.round((NOW()-S.postStart)/1000))};
  D.pr.push(p);save();S.draft=null;S.postSkills=[];
  go('#/matches/'+p.id);simulateProposals(p.id);
+}
+function saveEdit(v){
+ const pid=S.editing,p=pj(pid);if(!p||!canDelete(p))return toast("You've hired someone for this project, so it can't be edited");
+ const locked=propsOf(pid).length>0,questions=locked?(p.questions||[]):v.questions;
+ const done=()=>{S.editing=null;S.draft=null;S.postSkills=[];toast('Changes saved');go('#/matches/'+pid)};
+ if(API.on)return act(()=>api('PUT','/projects/'+pid,{title:v.title,description:v.desc,skills:S.postSkills.slice(),type:v.type,budget:v.type==='fixed'?v.budget:null,rate_min:v.type==='hourly'?v.rateMin:null,rate_max:v.type==='hourly'?v.rateMax:null,hours:v.hours,level:v.level,duration:v.duration,deadline:v.deadline||null,questions,category:v.category}),done);
+ Object.assign(p,{title:v.title,desc:v.desc,skills:v.skills,auto:v.auto,type:v.type,budget:v.type==='hourly'?v.rateMax*v.hours:v.budget,rateMin:v.rateMin,rateMax:v.rateMax,hours:v.hours,deadline:v.deadline,level:v.level,duration:v.duration,questions,cat:v.category||catOf(v.skills)});
+ new Set([...propsOf(pid).map(q=>q.fid),...Object.values(D.th).filter(t=>t.pid===pid).map(t=>t.fid)]).forEach(fid=>notify(fid,`The client updated “${p.title}”`,'#/project/'+pid));
+ save();done();
 }
 // Demo-only: a couple of other matched freelancers send proposals shortly after posting
 function simulateProposals(pid){
@@ -1463,7 +1485,23 @@ function projectSummary(p,extra){
  return `<div class="card psum"><div class="grow" style="min-width:260px"><div class="mute xs">${p.owner==='me'?'Your project':'Project'} · posted ${ago(p.ts)}${p.status==='hired'?' · <b style="color:var(--brand)">Hired</b>':''}</div><h2 style="margin:2px 0 6px">${esc(p.title)}</h2>
  <div class="meta" style="margin-bottom:8px">${pmeta(p)}</div>
  <div class="chips">${p.skills.map(s=>`<span class="chip">${esc(s)}</span>`).join('')}${p.auto?'<span class="chip tag">Skills suggested from description</span>':''}</div></div>
- <div class="row" style="align-items:flex-start">${extra||''}${p.owner==='me'?`<button class="btn ${n?'':'ghost'}" onclick="go('#/proposals/${p.id}')">Compare proposals (${n})</button>`:''}</div></div>`;
+ <div class="row" style="align-items:flex-start">${extra||''}${p.owner==='me'?`<button class="btn ${n?'':'ghost'}" onclick="go('#/proposals/${p.id}')">Compare proposals (${n})</button>`:''}</div>${canDelete(p)?`<span class="psum-del"><button class="link sm" onclick="editProject('${p.id}')">Edit project</button><button class="link sm pc-no" onclick="deleteProject('${p.id}')">Delete project</button></span>`:''}</div>`;
+}
+/* deleting a project: only yours, and only before anyone is hired (a contract keeps its history) */
+const canDelete=p=>p.owner==='me'&&p.status==='open'&&!contractOf(p.id);
+function deleteProject(pid,ok){
+ const p=pj(pid);if(!p||!canDelete(p))return toast("You've hired someone for this project, so it can't be deleted");
+ const props=propsOf(pid),people=new Set([...props.map(q=>q.fid),...Object.values(D.th).filter(t=>t.pid===pid).map(t=>t.fid)]);
+ if(!ok)return openSheet(sheetH('Delete this project?',esc(p.title))+`<p class="mute">${props.length?`Its ${props.length} proposal${props.length>1?'s':''} and chats will be removed. `:''}${people.size?`We'll let ${people.size===1?'the freelancer':'the '+people.size+' freelancers'} involved know${props.some(q=>q.connects)?', and give back any Connects they spent':''}. `:''}This can't be undone.</p>
+ <div class="row end"><button class="btn plain" onclick="closeSheet()">Keep it</button><button class="btn danger" onclick="deleteProject('${pid}',true)">Delete project</button></div>`);
+ if(API.on)return act(()=>api('DELETE','/projects/'+pid),()=>{closeSheet();toast('Project deleted');go('#/client')});
+ // offline demo: same rules as the server
+ props.forEach(q=>{const f=fl(q.fid);if(f&&q.connects)f.connects+=q.connects});
+ people.forEach(fid=>notify(fid,`“${p.title}” was deleted by the client`,'#/projects'));
+ D.props=D.props.filter(q=>q.pid!==pid);D.offers=D.offers.filter(o=>o.pid!==pid);
+ Object.keys(D.th).forEach(k=>{if(D.th[k].pid===pid)delete D.th[k]});
+ Object.values(D.saved.jobs).forEach(a=>{const i=a.indexOf(pid);if(i>=0)a.splice(i,1)});
+ D.pr=D.pr.filter(x=>x.id!==pid);save();closeSheet();toast('Project deleted');go('#/client');
 }
 function vMatches(pid){
  const p=pj(pid);if(!p||p.owner!=='me')return notFound('Project not found');
@@ -1514,11 +1552,11 @@ function sendInvite(pid,fid){
 /* ============ CLIENT HOME ============ */
 function vClient(){
  const ps=myProjects();
- return `<div class="wrap page"><div class="ph"><div><h1>My projects</h1><p class="mute">Signed in as Pulse Fit · client</p></div><button class="btn" onclick="startPost('')">Post a project</button></div>
+ return `<div class="wrap page"><div class="ph"><div><h1>My projects</h1><p class="mute">Signed in as ${esc(REAL()?(API.me?.name||"you"):"Pulse Fit")} · client</p></div><button class="btn" onclick="startPost('')">Post a project</button></div>
  ${ps.length?`<div class="jlist">${ps.map(p=>{const {list}=rankFor(p),n=propsOf(p.id).length,inv=Object.values(D.th).filter(t=>t.pid===p.id&&t.invited).length,top=list[0];return `<div class="card"><div class="row between" style="align-items:flex-start"><div class="grow" style="min-width:240px"><div class="mute xs">Posted ${ago(p.ts)} · ${pstat(p)}</div><h3 style="font-size:18px;margin:2px 0 6px"><a href="#/matches/${p.id}" style="color:inherit">${esc(p.title)}</a></h3><div class="meta">${pmeta(p)}</div></div>
  ${top?`<div class="row sm" style="gap:8px"><span class="mute">Top match</span>${av(top.f,28)}<b>${esc(top.f.name)}</b>${spill(top.total)}</div>`:''}</div>
  <div class="chips" style="margin:10px 0">${p.skills.map(s=>`<span class="chip">${esc(s)}</span>`).join('')}</div>
- <div class="row"><span class="mute sm grow">${list.length} ranked matches · ${inv} invited · ${n} proposal${n===1?'':'s'}</span>${contractOf(p.id)?`<button class="btn sm" onclick="go('#/contract/${contractOf(p.id).id}')">View contract</button>`:''}<button class="btn ghost sm" onclick="go('#/matches/${p.id}')">See matches</button><button class="btn ${contractOf(p.id)?'ghost':''} sm" onclick="go('#/proposals/${p.id}')">Compare proposals (${n})</button></div></div>`}).join('')}</div>`
+ <div class="row"><span class="mute sm grow">${list.length} ranked matches · ${inv} invited · ${n} proposal${n===1?'':'s'}</span>${contractOf(p.id)?`<button class="btn sm" onclick="go('#/contract/${contractOf(p.id).id}')">View contract</button>`:''}<button class="btn ghost sm" onclick="go('#/matches/${p.id}')">See matches</button><button class="btn ${contractOf(p.id)?'ghost':''} sm" onclick="go('#/proposals/${p.id}')">Compare proposals (${n})</button>${canDelete(p)?`<button class="link sm" onclick="editProject('${p.id}')">Edit</button><button class="link sm pc-no" onclick="deleteProject('${p.id}')">Delete</button>`:''}</div></div>`}).join('')}</div>`
  :`<div class="card empty"><h3>No projects yet</h3><p>Post your first project to get a ranked shortlist.</p><button class="btn" onclick="startPost('')">Post a project</button></div>`}</div>`;
 }
 
@@ -1597,7 +1635,7 @@ function vProfile(id){
  const f=fl(id);if(!f)return notFound('Freelancer not found');
  const isC=D.ui.role==='client',mine=myProjects().filter(p=>p.status==='open'),own=D.ui.role==='freelancer'&&D.ui.fid===f.id;
  const real=D.reviews.filter(r=>r.fid===f.id&&r.dir==='c2f').sort((a,b)=>b.ts-a.ts).map(r=>({t:r.t,r:r.r,by:`${cname(pj(r.pid))} · ${pj(r.pid).title}`}));
- const revs=real.concat(f.rating?REV.slice(0,Math.min(3,1+f.id%3)).map((t,i)=>({t,r:i===2&&f.rating<4.9?4:5,by:['Startup founder','Small business owner','Product lead'][i]})):[]);
+ const revs=real.concat(f.rating&&!REAL()?REV.slice(0,Math.min(3,1+f.id%3)).map((t,i)=>({t,r:i===2&&f.rating<4.9?4:5,by:['Startup founder','Small business owner','Product lead'][i]})):[]);
  return `<div class="wrap page"><button class="link sm" onclick="history.back()">← Back</button>
  <div class="prof" style="margin-top:12px"><div>
  <div class="card"><div class="row" style="align-items:flex-start;gap:16px">${av(f,72)}<div class="grow"><h1 style="margin:0">${esc(f.name)}</h1><div style="font-size:17px">${esc(f.title)}</div><div style="margin-top:6px">${bdgs(f)}</div><div class="meta" style="margin-top:6px"><span>${esc(f.loc)}</span><span class="avail ${f.available?'':'no'}">${f.available?`Available · ${f.hpw} hrs/week`:'Booked, not taking new work'}</span></div></div>${own?`<button class="btn ghost sm" onclick="go('#/me')">Edit profile</button>`:D.ui.role==='client'?heart('talent',f.id):''}</div>
@@ -1787,7 +1825,7 @@ function offerSheet(){
  ${O.ms.length<5?`<button class="btn plain sm" type="button" onclick="S.offer.ms.push({t:'Milestone ${O.ms.length+1}',amt:0,due:isoIn(21)});offerSheet()">+ Add milestone</button>`:''}
  <div id="of_total" style="margin-top:12px"></div>`}
  <label>Message<textarea id="of_msg" rows="3" oninput="S.offer.msg=this.value">${esc(O.msg)}</textarea></label>
- <p class="mute xs">No money moves in this demo. Payments and escrow are out of scope, so milestones only track the work.</p>
+ <p class="mute xs">Gigwise doesn't handle payments yet, so milestones only track the work.</p>
  <div class="row end"><button class="btn plain" onclick="closeSheet()">Cancel</button><button class="btn" onclick="sendOffer()">Send offer</button></div>`);
  ofTotal();
 }
@@ -1833,14 +1871,14 @@ function vOffer(id){
  ${o.msg?`<div class="qa"><b>Message</b><span style="white-space:pre-wrap">${esc(o.msg)}</span></div>`:''}
  <div class="lbl" style="margin-top:14px">Terms</div>
  ${o.type==='hourly'?`<div class="kv"><span>Hourly rate</span><b>$${o.rate}/hr</b></div><div class="kv"><span>Weekly limit</span><b>${o.limit} hrs</b></div>`:o.ms.map((x,i)=>`<div class="kv"><span>${i+1}. ${esc(x.t)} <span class="mute xs">due ${fdate(x.due)}</span></span><b>${money(x.amt)}</b></div>`).join('')+`<div class="kv"><b>Total</b><b>${money(msTotal(o))}</b></div>`}
- <p class="mute xs" style="margin-top:12px">No money moves in this demo. Payments and escrow are out of scope.</p>
+ <p class="mute xs" style="margin-top:12px">Gigwise doesn't handle payments yet.</p>
  ${o.status==='pending'?(isF?`<div class="row end"><button class="btn danger" onclick="declineOffer('${o.id}')">Decline</button><button class="btn" onclick="acceptOffer('${o.id}')">Accept offer</button></div>`:isC?`<div class="row end"><button class="btn plain" onclick="go('#/chat/${tkey(p.id,f.id)}')">Message</button><button class="btn danger" onclick="withdrawOffer('${o.id}')">Withdraw offer</button></div>`:'<p class="mute sm">Switch to the right account to reply to this offer.</p>'):o.status==='accepted'&&c?`<div class="row end"><button class="btn" onclick="go('#/contract/${c.id}')">Open contract</button></div>`:''}
  </div></div>`;
 }
 function cTodo(c){const isC=D.ui.role==='client';if(c.status==='ended')return revOf(c.id,isC?'c2f':'f2c')?'':'Leave feedback';if(c.type!=='fixed')return '';if(isC&&c.ms.some(x=>x.st==='submitted'))return 'Review submitted work';if(isC&&c.ms.every(x=>x.st==='approved'))return 'All milestones approved: end contract';if(!isC&&c.ms.some(x=>x.st==='active'&&x.changes))return 'Changes requested';if(!isC&&c.ms.some(x=>x.st==='active'))return 'Next milestone in progress';return ''}
 function vContracts(){
  const isC=D.ui.role==='client',cs=myContracts(),tab=S.ct,list=cs.filter(c=>tab==='ended'?c.status==='ended':c.status==='active'),offers=myOffers();
- return `<div class="wrap page"><div class="ph"><div><h1>Contracts</h1><p class="mute">${isC?'Work you have hired for':'Work you have been hired for'}. Milestones track the work; payments aren't part of this demo.</p></div></div>
+ return `<div class="wrap page"><div class="ph"><div><h1>Contracts</h1><p class="mute">${isC?'Work you have hired for':'Work you have been hired for'}. Milestones track the work; Gigwise doesn't handle payments yet.</p></div></div>
  ${offers.length?`<div class="secttl"><h2>${isC?'Offers you sent':'Offers for you'} (${offers.length})</h2></div><div class="jlist" style="margin-bottom:22px">${offers.map(offerCard).join('')}</div>`:''}
  <div class="tabs" role="tablist"><button class="${tab!=='ended'?'on':''}" onclick="S.ct='active';render()">Active (${cs.filter(c=>c.status==='active').length})</button><button class="${tab==='ended'?'on':''}" onclick="S.ct='ended';render()">Ended (${cs.filter(c=>c.status==='ended').length})</button></div>
  <div class="jlist">${list.map(c=>{const p=pj(c.pid),f=fl(c.fid),done=c.ms.filter(x=>x.st==='approved').length,todo=cTodo(c);return `<div class="card jcard" onclick="go('#/contract/${c.id}')" role="link" tabindex="0" onkeydown="if(event.key==='Enter')go('#/contract/${c.id}')">
@@ -1866,7 +1904,7 @@ function vContract(id){
  <div class="card"><div class="row between"><span class="pill st-${c.status}">${c.status==='active'?'Active contract':'Ended'}</span><span class="mute xs">Started ${fts(c.ts)}${c.endTs?' · ended '+fts(c.endTs):''}</span></div>
  <h1 style="margin:10px 0 6px">${esc(p.title)}</h1>
  <div class="row sm" style="gap:8px">${av(f,28)}<b>${esc(f.name)}</b><span class="mute">for</span><b>${esc(cname(p))}</b><span class="mute">·</span><span>${termsTxt(c)}</span></div></div>
- ${c.type==='fixed'?`<h2 style="margin:24px 0 12px">Milestones</h2><div class="card" style="padding:6px 20px">${c.ms.map((x,i)=>msRow(c,x,i,isC)).join('')}</div>`:`<div class="card" style="margin-top:16px"><h3>Hourly contract</h3><p class="mute sm" style="margin:0">$${c.rate}/hr, up to ${c.limit} hours a week. Time tracking and payments aren't part of this demo, so agree on progress in chat.</p></div>`}
+ ${c.type==='fixed'?`<h2 style="margin:24px 0 12px">Milestones</h2><div class="card" style="padding:6px 20px">${c.ms.map((x,i)=>msRow(c,x,i,isC)).join('')}</div>`:`<div class="card" style="margin-top:16px"><h3>Hourly contract</h3><p class="mute sm" style="margin:0">$${c.rate}/hr, up to ${c.limit} hours a week. Gigwise doesn't track time or handle payments yet, so agree on progress in chat.</p></div>`}
  ${allDone&&c.status==='active'&&isC?`<div class="banner" style="margin-top:16px"><span>All milestones approved. <button class="link" onclick="endContract('${c.id}')">End the contract and leave feedback</button></span></div>`:''}
  ${c.status==='ended'?`<h2 style="margin:24px 0 12px">Feedback</h2><div class="card">
  <div class="rev"><b>Your feedback for ${esc(other)}</b>${myRev?revHtml(myRev):`<p class="mute sm" style="margin:4px 0 8px">You haven't left feedback yet.</p><button class="btn sm" onclick="reviewSheet('${c.id}')">Leave feedback</button>`}</div>
@@ -1875,8 +1913,8 @@ function vContract(id){
  <button class="btn ghost" onclick="go('#/chat/${tkey(p.id,f.id)}')">Message ${esc(isC?f.name.split(' ')[0]:cname(p))}</button>
  <button class="btn plain" onclick="go('#/project/${p.id}')">View project</button>
  ${isC?`<button class="btn plain" onclick="go('#/profile/${f.id}')">View ${esc(f.name.split(' ')[0])}'s profile</button>`:''}
- ${c.status==='active'?`<button class="btn danger" onclick="endContract('${c.id}')">End contract</button>`:''}</div></div>
- ${c.type==='fixed'?`<div class="card"><div class="kv"><span class="mute">Total</span><b>${money(msTotal(c))}</b></div><div class="kv"><span class="mute">Approved</span><b>${money(c.ms.filter(x=>x.st==='approved').reduce((a,x)=>a+x.amt,0))}</b></div><div class="kv"><span class="mute">Remaining</span><b>${money(c.ms.filter(x=>x.st!=='approved').reduce((a,x)=>a+x.amt,0))}</b></div><p class="mute xs" style="margin:8px 0 0">Amounts are for tracking only. No payments in this demo.</p></div>`:''}
+ ${c.status==='active'?(!isC&&canBackOut(c)?`<button class="btn danger" onclick="backOut('${c.id}')">Back out of this job</button><p class="mute xs" style="margin:2px 0 0">You haven't delivered anything yet, so you can still step away.</p>`:`<button class="btn danger" onclick="endContract('${c.id}')">End contract</button>`):''}</div></div>
+ ${c.type==='fixed'?`<div class="card"><div class="kv"><span class="mute">Total</span><b>${money(msTotal(c))}</b></div><div class="kv"><span class="mute">Approved</span><b>${money(c.ms.filter(x=>x.st==='approved').reduce((a,x)=>a+x.amt,0))}</b></div><div class="kv"><span class="mute">Remaining</span><b>${money(c.ms.filter(x=>x.st!=='approved').reduce((a,x)=>a+x.amt,0))}</b></div><p class="mute xs" style="margin:8px 0 0">Amounts are for tracking only. Gigwise doesn't handle payments yet.</p></div>`:''}
  </aside></div></div>`;
 }
 function submitSheet(cid,i){const c=D.contracts.find(x=>x.id===cid),x=c.ms[i];openSheet(sheetH('Submit work for review',`${esc(x.t)} · ${money(x.amt)}`)+`<label>What did you deliver?<textarea id="sw_note" rows="4" autofocus placeholder="Summarise the work and anything the client should check."></textarea></label><label>Link <span class="mute sm" style="font-weight:400">(optional) to the files or demo</span><input id="sw_link" placeholder="e.g. drive.example.com/folder"></label><div class="row end"><button class="btn plain" onclick="closeSheet()">Cancel</button><button class="btn" onclick="submitWork('${cid}',${i})">Submit for review</button></div>`)}
@@ -1884,6 +1922,22 @@ function submitWork(cid,i){const note=$('#sw_note').value.trim(),link=$('#sw_lin
 function approveMs(cid,i){const c=D.contracts.find(x=>x.id===cid),x=c.ms[i],f=fl(c.fid);if(API.on){const last=!c.ms.some(y=>y.st==='pending');return act(()=>api('POST',`/contracts/${cid}/milestones/${x.pos||i+1}/approve`),()=>{toast(last?'All milestones approved':'Approved. Next milestone started.');soft()})}x.st='approved';const nx=c.ms.find(y=>y.st==='pending');if(nx)nx.st='active';sysMsg(c.pid,c.fid,`Pulse Fit approved “${x.t}”`);notify(c.fid,`Pulse Fit approved “${x.t}”${nx?`. Next up: “${nx.t}”`:''}`,'#/contract/'+cid);save();toast(nx?'Approved. Next milestone started.':'All milestones approved');soft()}
 function changesSheet(cid,i){const c=D.contracts.find(x=>x.id===cid),x=c.ms[i];openSheet(sheetH('Request changes',esc(x.t))+`<label>What needs to change?<textarea id="ch_note" rows="4" autofocus></textarea></label><div class="row end"><button class="btn plain" onclick="closeSheet()">Cancel</button><button class="btn" onclick="requestChanges('${cid}',${i})">Send request</button></div>`)}
 function requestChanges(cid,i){const note=$('#ch_note').value.trim();if(note.length<5)return toast('Say what needs changing'),$('#ch_note').focus();const c=D.contracts.find(x=>x.id===cid),x=c.ms[i];if(API.on)return act(()=>api('POST',`/contracts/${cid}/milestones/${x.pos||i+1}/request-changes`,{note}),()=>{closeSheet();toast('Changes requested');soft()});x.st='active';x.changes=note;sysMsg(c.pid,c.fid,`Pulse Fit requested changes on “${x.t}”`);notify(c.fid,`Pulse Fit requested changes on “${x.t}”`,'#/contract/'+cid);save();closeSheet();toast('Changes requested');soft()}
+/* a freelancer can change their mind after accepting, until they deliver something */
+const canBackOut=c=>c.status==='active'&&!c.ms.some(x=>x.st==='submitted'||x.st==='approved');
+function backOut(cid,ok){
+ const c=D.contracts.find(x=>x.id===cid),p=pj(c.pid),f=fl(c.fid);
+ if(!canBackOut(c))return toast("You've already delivered work, so end the contract instead");
+ if(!ok)return openSheet(sheetH('Back out of this job?',esc(p.title))+`<p class="mute">${esc(cname(p))} will be told, and the project opens again so they can hire someone else. There's nothing to review, because no work was delivered.</p>
+ <div class="row end"><button class="btn plain" onclick="closeSheet()">Stay on the job</button><button class="btn danger" onclick="backOut('${cid}',true)">Back out</button></div>`);
+ if(API.on)return act(()=>api('POST',`/contracts/${cid}/back-out`,{freelancer_id:f._id}),()=>{closeSheet();toast('You backed out. The client has been told.');go('#/dashboard')});
+ D.contracts=D.contracts.filter(x=>x.id!==cid);
+ p.status='open';delete p.hired;
+ const o=D.offers.find(x=>x.id===c.oid);if(o)o.status='withdrawn';
+ D.props.filter(q=>q.pid===p.id&&q.fid===f.id).forEach(q=>q.status='withdrawn');
+ sysMsg(p.id,f.id,`${f.name} backed out. The project is open again.`);
+ notifyClient(p,`${f.name} backed out of “${p.title}”. It's open again, so you can hire someone else.`,'#/proposals/'+p.id);
+ logEv('backed_out',p.id,f.id);save();closeSheet();toast('You backed out. The client has been told.');go('#/dashboard');
+}
 function endContract(cid,ok){
  const c=D.contracts.find(x=>x.id===cid),p=pj(c.pid),f=fl(c.fid),isC=D.ui.role==='client';
  if(!ok){const open=c.type==='fixed'?c.ms.filter(x=>x.st!=='approved').length:0;openSheet(sheetH('End this contract?',esc(p.title))+`<p class="mute sm">${open?`${open} milestone${open>1?'s are':' is'} not approved yet. `:''}Ending closes the contract for both sides, and you'll be asked to leave feedback.</p><div class="row end"><button class="btn plain" onclick="closeSheet()">Cancel</button><button class="btn danger" onclick="closeSheet();endContract('${cid}',true)">End contract</button></div>`);return}
@@ -2107,8 +2161,7 @@ function authSheet(mode,note){
   ${up?'<p class="xs mute" style="margin:10px 0 0;text-align:center">By creating an account you agree to the <a href="terms.html" target="_blank">Terms</a> and <a href="privacy.html" target="_blank">Privacy Policy</a>.</p>':''}
  </form>
  <div class="row between sm" style="margin-top:14px">${up?`<span class="mute">Already have an account? <button class="link" onclick="authSheet('login')">Log in</button></span>`
-  :`<button class="link" onclick="forgotPw()">Forgot password?</button><span class="mute">New here? <button class="link" onclick="authSheet('signup')">Sign up</button></span>`}</div>
- ${inDemo()?'':`<div class="auth-demo"><span>Just looking around?</span><button class="btn plain sm" onclick="tryDemo()">Try the demo</button></div>`}`)}
+  :`<button class="link" onclick="forgotPw()">Forgot password?</button><span class="mute">New here? <button class="link" onclick="authSheet('signup')">Sign up</button></span>`}</div>`)}
 function authMsg(m,ok){const el=$('#autherr');if(el){el.innerHTML=m;el.classList.toggle('ok',!!ok)}}
 function authBusy(f,on){const b=f&&f.querySelector('button.btn');if(b){b.disabled=on;b.style.opacity=on?.6:''}}
 function niceAuthError(e){const m=(e&&e.message)||'';
@@ -2219,18 +2272,27 @@ const bodyFor=d=>({name:d.name,title:d.title,skills:d.skills,rate:d.rate,years:M
  languages:(d.lang||[]).map(x=>({language:String(x.l||''),level:String(x.lv||'')}))});
 // Pick up changes made elsewhere (another browser, a teammate) every 20 seconds while the tab is open.
 setInterval(()=>{if(!API.on||API.busy||document.hidden||$('#sheet').classList.contains('open'))return;const a=document.activeElement;if(a&&['INPUT','TEXTAREA','SELECT'].includes(a.tagName))return;API.sync().then(()=>soft()).catch(()=>{})},20000);
+/* The investor demo is private: open /app/?demo to enter it (Exit demo in the bar leaves it). */
+function demoFromLink(){try{const q=new URLSearchParams(location.search);if(q.has('demo')){localStorage.setItem(WORLD_KEY,'demo');history.replaceState(null,'',location.pathname+location.hash)}}catch(e){}}
+/* Served by the Gigwise server (the live site)? Then never show the offline sample data. */
+const HOSTED=()=>API.base===location.origin;
+function offlineCard(){$('#app').innerHTML=`<div class="wrap page"><div class="card empty"><h3>Gigwise can't be reached right now</h3><p>Check your connection, then try again.</p><button class="btn" onclick="location.reload()">Try again</button></div></div>`}
 async function boot(){
  window.addEventListener('hashchange',render);
+ demoFromLink();
  // The footer no longer offers "Use offline demo", so drop that old choice: everyone gets live data
  // when the server is reachable, and the offline demo only when it isn't.
  try{localStorage.removeItem(MODE_KEY)}catch(e){}const forcedOffline=false;
  $('#app').innerHTML='<div class="wrap page"><div class="card empty"><h3>Loading Gigwise…</h3></div></div>';
  try{
-  const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),2500);
-  const h=await fetch(API.base+'/health',{signal:ctl.signal}).then(r=>r.json());clearTimeout(tm);
+  // The live site waits longer (and says so) because a sleeping server can take up to a minute to wake.
+  const slow=HOSTED()?setTimeout(()=>{const e=$('#app h3');if(e&&!API.on)e.textContent='Starting Gigwise… this can take up to a minute'},3000):0;
+  const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),HOSTED()?75000:2500);
+  const h=await fetch(API.base+'/health',{signal:ctl.signal}).then(r=>r.json());clearTimeout(tm);clearTimeout(slow);
   API.reachable=!!(h&&h.ok);API.resetOk=h&&h.demo_reset!==false;API.ai=!!(h&&h.ai);
   if(API.reachable&&!forcedOffline){await initAuth();D=null;await API.sync();API.on=true}
  }catch(e){}
+ if(!API.on&&HOSTED())return offlineCard();
  if(!API.on)load();
  render();
 }
