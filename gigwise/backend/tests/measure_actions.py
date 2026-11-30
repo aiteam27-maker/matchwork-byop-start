@@ -59,7 +59,7 @@ def run():
     o, ms = timed(api, "send offer", "post", f"/proposals/{q['id']}/offers",
                   json={"milestones": [{"title": "Prototype", "amount": 2000, "due_date": due},
                                        {"title": "Launch", "amount": 3800, "due_date": due}]}); total += ms
-    c, ms = timed(api, "accept offer", "post", f"/offers/{o['id']}/accept", json={"freelancer_id": "f01"}); total += ms
+    c, ms = timed(api, "accept offer", "post", f"/offers/{o['id']}/accept", json={"freelancer_id": "f01", "accept_terms": True}); total += ms
     _, ms = timed(api, "submit milestone", "post", f"/contracts/{c['id']}/milestones/1/submit",
                   json={"freelancer_id": "f01", "note": "Prototype is ready."}); total += ms
     _, ms = timed(api, "approve milestone", "post", f"/contracts/{c['id']}/milestones/1/approve"); total += ms

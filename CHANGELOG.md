@@ -9,6 +9,122 @@ A **small fix** bumps the last number (`v2.1` → `v2.1.1`).
 
 ---
 
+## v2.6 · 2026-11-30 · Verified work history and a match score that learns from outcomes
+
+**By:** aiteam27-maker with Claude Code
+**Why:** A moat. A freelancer's record on Gigwise can't be faked or taken elsewhere, and every hire makes the
+match score smarter. Both grow with use, so a newcomer starts behind.
+
+**Added: verified work history**
+- A **Verified on Gigwise** card on every freelancer's profile: jobs completed, milestones approved, on-time
+  delivery, repeat clients, rating from Gigwise clients, and back-outs if any. It's counted only from contracts
+  on Gigwise, and nobody can edit it.
+- A one-line "Verified · 3 jobs on Gigwise · 95% on time · 1 repeat client" on freelancer, match and proposal cards.
+- `gigwise/backend/app/record.py` computes it. It comes with each freelancer in `GET /state` and
+  `GET /freelancers/{id}` as `record`, as totals only, never other people's contracts.
+
+**Added: a score that learns from outcomes**
+- `gigwise/backend/app/learning.py` compares everyone hired with the other candidates on the same project, using
+  the match events already logged. It reports the hire rate by score band, how often the top-scored candidate was
+  hired, each signal's lift, and suggested weights once there are 10 or more hires.
+- `GET /insights/matching` (totals only, per world), a team page at `/app/#/insights`, and a monthly command:
+  `.venv/bin/python -m app.learning`.
+- Suggested weights are never applied automatically. The score must stay identical in the frontend and backend,
+  and users see the weights, so the team applies a suggestion by editing both (README explains how).
+- Once there are 5 or more hires, the matches page tells clients "So far, X% of hires on Gigwise went to a Strong
+  or Top match".
+
+**Changed**
+- `gigwise/frontend/index.html`, `gigwise/backend/app/main.py`, `gigwise/backend/README.md`.
+- New: `app/record.py`, `app/learning.py`, `tests/test_moat.py` (6 tests), and 1 more test in `tests/test_login.py`.
+  All 49 tests pass. The browser's offline count and the server's count give identical records.
+
+No database change is needed.
+
+---
+
+## v2.5 · 2026-11-30 · Standard terms, freelancer protections and Hire through Gigwise
+
+**By:** aiteam27-maker with Claude Code
+**Why:** To set Gigwise apart. Companies need to trust that their code and identity are protected, and
+freelancers need guarantees that make Gigwise the platform they choose.
+
+**Added: for companies**
+- **Hire through Gigwise**, a new option in "Is it confidential?" when posting. Freelancers see "Gigwise (managed
+  project)" instead of the company name, and "Managed by Gigwise" on the project, until they are hired. The server
+  enforces this in every endpoint and message. An NDA is always required for these projects.
+- **Standard terms on every contract.** They cover confidentiality, the client owning each milestone's work once
+  approved, 7-day reviews, the kill fee, and payments settled directly for now. Freelancers tick "I accept the
+  Gigwise standard terms" to accept an offer, and the contract records the version and time. Both sides can read
+  the terms from the offer and the contract page.
+
+**Added: for freelancers**
+- **Automatic approval.** Work submitted with no response for 7 days is approved, and both sides are told. The
+  milestone shows "Approves automatically on …".
+- **Kill fee.** If a client ends a fixed-price contract early, the freelancer is owed submitted work in full plus
+  25% of the milestone in progress. It's recorded on the contract, shown to both sides, and the freelancer is told.
+- **Privacy.** Clients see a first name and initial and no location until the freelancer applies to one of their
+  projects. The profile explains this to clients.
+- **How Gigwise protects you**, a new page (`#/trust`, linked in the footer and from posting) that lists every
+  protection for both sides, honestly, including that payments aren't handled yet.
+
+**Changed**
+- `POST /offers/{id}/accept` now needs `"accept_terms": true`. The frontend sends it, and so does the demo's
+  one-click hire. Existing tests were updated to send it too.
+- Approving a milestone, by hand or automatically, now goes through one shared function (`approve_and_advance`).
+- Files: `gigwise/frontend/index.html`, `gigwise/backend/app/main.py`, `gigwise/backend/sql/004_trust.sql`
+  (new), `gigwise/backend/tests/test_login.py` (5 new tests), `gigwise/backend/tests/test_hiring.py` and
+  `tests/measure_actions.py` (accept_terms), `gigwise/backend/README.md`.
+- All 42 tests pass. Checked against the real server with signed-in test users, playing a company and a freelancer:
+  managed posting, the hidden company, privacy before and after applying, the terms step, the contract terms and
+  the kill fee. Also checked on the offline demo on desktop and phone, in day and night mode.
+
+**Setup needed:** run `gigwise/backend/sql/004_trust.sql` (after `003_nda.sql`) in the Supabase SQL Editor. Until
+then the site works as before, minus recording terms, kill fees and submission times, and saving managed projects.
+**Note:** the terms wording is a draft. Have a lawyer review it.
+
+---
+
+## v2.4 · 2026-11-30 · Confidential projects: NDA before the private details
+
+**By:** aiteam27-maker with Claude Code
+**Why:** Many companies in India avoid freelancing because they don't want to hand their code and
+systems to outsiders. Clients can now share the sensitive part of a brief only with freelancers who
+have signed an NDA, and see exactly who signed.
+
+**Added**
+- Posting has an optional third question, **Is it confidential?** Ticking "Ask for an NDA before
+  freelancers see the private details" opens a **private details** box (codebase, systems, access,
+  specs). The normal description stays public and still drives matching, so match scores are unchanged.
+- Freelancers see "Confidential details are hidden" on the project page, and **Sign the NDA to apply**
+  instead of Submit a proposal. The NDA opens in a window: they type their full name, tick "I agree",
+  and sign. The private details unlock and the proposal form opens straight away.
+- Clients see "Confidential · signed by …" on their project, an **NDA signed** tag on each freelancer
+  who signed, and a notification for every signature. Job lists show an **NDA** tag.
+- Editing a project keeps (or changes) its confidentiality and private details.
+- The server enforces it: `private_brief` is removed from `GET /state`, `GET /projects` and
+  `GET /projects/{id}` for anyone who isn't the owner or a signer, and `POST /projects/{id}/proposals`
+  refuses applications without a signature. New `POST /projects/{id}/nda` records the signature
+  (name, NDA version `gigwise-nda-1`, time). The investor demo isn't redacted, because visitors
+  explore it as any freelancer.
+- `gigwise/backend/sql/003_nda.sql`: adds `projects.nda_required`, `projects.private_brief` and the
+  `nda_signatures` table. Until it has been run, the site works as before and saving a confidential
+  project explains that the database update is needed.
+- Two tests in `gigwise/backend/tests/test_login.py`. Private details never leak before signing, through
+  any endpoint, to the freelancer, another user or a visitor. Only the right freelancer can sign. Applying
+  needs a signature. The client sees the signature, and projects without an NDA work as before.
+  All 37 tests pass.
+- The offline demo's "RAG chatbot for help center" is a confidential example.
+
+**Changed**
+- `gigwise/frontend/index.html`, `gigwise/backend/app/main.py`, `gigwise/backend/tests/test_login.py`,
+  `gigwise/backend/tests/fake_supabase.py` (the new table), `gigwise/backend/README.md` (setup and endpoint).
+
+**Setup needed:** run `gigwise/backend/sql/003_nda.sql` in the Supabase SQL Editor, once.
+**Note:** the NDA wording is a draft. Have a lawyer review it before relying on it.
+
+---
+
 ## v2.3.2 · 2026-11-30 · "Try the demo" is back on the site
 
 **By:** aiteam27-maker with Claude Code

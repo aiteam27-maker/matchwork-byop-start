@@ -141,9 +141,9 @@ class LoginTests(unittest.TestCase):
         o = self.call("POST", f"/proposals/{q['id']}/offers", "tok-client", json=offer_body).json()
         self.assertEqual(self.call("GET", f"/offers/{o['id']}", "tok-other").status_code, 403)
         # the client can't accept on the freelancer's behalf (the demo's auto-accept can't run here)
-        self.assertEqual(self.call("POST", f"/offers/{o['id']}/accept", "tok-client", json={"freelancer_id": f["id"]}).status_code, 403)
-        self.assertEqual(self.call("POST", f"/offers/{o['id']}/accept", "tok-other", json={"freelancer_id": f["id"]}).status_code, 403)
-        c = self.call("POST", f"/offers/{o['id']}/accept", "tok-free", json={"freelancer_id": f["id"]})
+        self.assertEqual(self.call("POST", f"/offers/{o['id']}/accept", "tok-client", json={"freelancer_id": f["id"], "accept_terms": True}).status_code, 403)
+        self.assertEqual(self.call("POST", f"/offers/{o['id']}/accept", "tok-other", json={"freelancer_id": f["id"], "accept_terms": True}).status_code, 403)
+        c = self.call("POST", f"/offers/{o['id']}/accept", "tok-free", json={"freelancer_id": f["id"], "accept_terms": True})
         self.assertEqual(c.status_code, 201, c.text)
         cid = c.json()["id"]
         self.assertEqual(self.call("GET", f"/contracts/{cid}", "tok-other").status_code, 403)
@@ -202,7 +202,7 @@ class LoginTests(unittest.TestCase):
                           json={"milestones": [{"title": "All of it", "amount": 3800,
                                                 "due_date": (date.today() + timedelta(days=30)).isoformat()}]})
         self.assertEqual(offer.status_code, 201, offer.text)
-        r = self.call("POST", f"/offers/{offer.json()['id']}/accept", "tok-free", json={"freelancer_id": f["id"]})
+        r = self.call("POST", f"/offers/{offer.json()['id']}/accept", "tok-free", json={"freelancer_id": f["id"], "accept_terms": True})
         self.assertEqual(r.status_code, 201, r.text)
         r = self.call("DELETE", f"/projects/{p['id']}", "tok-client")
         self.assertEqual(r.status_code, 409, r.text)
@@ -215,7 +215,7 @@ class LoginTests(unittest.TestCase):
         due = (date.today() + timedelta(days=20)).isoformat()
         o = self.call("POST", f"/proposals/{q['id']}/offers", "tok-client",
                       json={"milestones": [{"title": "App", "amount": 3800, "due_date": due}]}).json()
-        c = self.call("POST", f"/offers/{o['id']}/accept", "tok-free", json={"freelancer_id": f["id"]})
+        c = self.call("POST", f"/offers/{o['id']}/accept", "tok-free", json={"freelancer_id": f["id"], "accept_terms": True})
         self.assertEqual(c.status_code, 201, c.text)
         return p, f, c.json()
 
@@ -247,6 +247,150 @@ class LoginTests(unittest.TestCase):
         r = self.call("POST", f"/contracts/{c['id']}/back-out", "tok-free", json={"freelancer_id": f["id"]})
         self.assertEqual(r.status_code, 409, r.text)
         self.assertTrue(any(x["id"] == c["id"] for x in self.fake.tables["contracts"]))
+
+    def test_confidential_details_only_after_signing_the_nda(self):
+        secret = "Repo: git.lotus.internal/booking. Staging admin login is shared on hire."
+        self.assertEqual(self.call("POST", "/clients", "tok-client", json={"name": "Lotus Yoga"}).status_code, 201)
+        p = self.call("POST", "/projects", "tok-client",
+                      json={**PROJECT, "nda_required": True, "private_brief": secret}).json()["project"]
+        f = self.call("POST", "/freelancers", "tok-free", json=PROFILE).json()
+        self.call("POST", "/freelancers", "tok-other", json={**PROFILE, "name": "Other Real"})
+        leaked = lambda resp: secret in resp.text
+        # Before signing, the secret is in none of the ways a freelancer (or anyone else) can load projects
+        for token in ("tok-free", "tok-other", None):
+            for path in ("/state", "/projects", f"/projects/{p['id']}"):
+                r = self.call("GET", path, token)
+                self.assertFalse(leaked(r), (token, path))
+        self.assertTrue(self.call("GET", f"/projects/{p['id']}", "tok-free").json().get("brief_locked"))
+        # The owner always sees it
+        self.assertTrue(leaked(self.call("GET", f"/projects/{p['id']}", "tok-client")))
+        self.assertTrue(leaked(self.call("GET", "/state", "tok-client")))
+        # No applying before signing
+        apply = {"freelancer_id": f["id"], "cover_letter": COVER, "bid": 3800, "days": 30}
+        self.assertEqual(self.call("POST", f"/projects/{p['id']}/proposals", "tok-free", json=apply).status_code, 403)
+        # Nobody can sign in someone else's name, and you must tick "agree"
+        sign = {"freelancer_id": f["id"], "signer_name": "Ana Real", "agree": True}
+        self.assertEqual(self.call("POST", f"/projects/{p['id']}/nda", "tok-other", json=sign).status_code, 403)
+        self.assertEqual(self.call("POST", f"/projects/{p['id']}/nda", "tok-free",
+                                   json={**sign, "agree": False}).status_code, 422)
+        r = self.call("POST", f"/projects/{p['id']}/nda", "tok-free", json=sign)
+        self.assertEqual(r.status_code, 201, r.text)
+        self.assertEqual(r.json()["nda_version"], main.NDA_VERSION)
+        # Now the signer sees it and can apply; the other freelancer still can't see it
+        self.assertTrue(leaked(self.call("GET", f"/projects/{p['id']}", "tok-free")))
+        self.assertTrue(leaked(self.call("GET", "/state", "tok-free")))
+        self.assertFalse(leaked(self.call("GET", "/state", "tok-other")))
+        self.assertEqual(self.call("POST", f"/projects/{p['id']}/proposals", "tok-free", json=apply).status_code, 201)
+        # The client sees who signed and was told; other people don't see the signature
+        sigs = self.call("GET", "/state", "tok-client").json()["nda_signatures"]
+        self.assertEqual([(s["freelancer_id"], s["signer_name"]) for s in sigs], [(f["id"], "Ana Real")])
+        self.assertEqual(self.call("GET", "/state", "tok-other").json()["nda_signatures"], [])
+        self.assertTrue(any("signed the NDA" in n["body"] for n in self.fake.tables["notifications"]))
+        # Signing again is harmless
+        self.assertEqual(self.call("POST", f"/projects/{p['id']}/nda", "tok-free", json=sign).status_code, 201)
+        self.assertEqual(len(self.fake.tables["nda_signatures"]), 1)
+
+    def test_projects_without_an_nda_work_as_before(self):
+        p, f, q = self.make_pair()
+        r = self.call("POST", f"/projects/{p['id']}/nda", "tok-free",
+                      json={"freelancer_id": f["id"], "signer_name": "Ana Real", "agree": True})
+        self.assertEqual(r.status_code, 409)
+        self.assertNotIn("brief_locked", self.call("GET", f"/projects/{p['id']}", "tok-other").json())
+
+    # --- v2.5: standard terms, freelancer protections, privacy, managed projects
+    def offer_for(self, q):
+        due = (date.today() + timedelta(days=20)).isoformat()
+        return self.call("POST", f"/proposals/{q['id']}/offers", "tok-client",
+                         json={"milestones": [{"title": "App", "amount": 3800, "due_date": due}]}).json()
+
+    def test_accepting_an_offer_means_accepting_the_standard_terms(self):
+        p, f, q = self.make_pair()
+        o = self.offer_for(q)
+        r = self.call("POST", f"/offers/{o['id']}/accept", "tok-free", json={"freelancer_id": f["id"]})
+        self.assertEqual(r.status_code, 422, r.text)
+        r = self.call("POST", f"/offers/{o['id']}/accept", "tok-free", json={"freelancer_id": f["id"], "accept_terms": True})
+        self.assertEqual(r.status_code, 201, r.text)
+        self.assertEqual(r.json()["terms_version"], main.TERMS_VERSION)
+        self.assertTrue(r.json()["terms_accepted_at"])
+
+    def test_kill_fee_when_the_client_ends_early(self):
+        p, f, c = self.hire()
+        r = self.call("POST", f"/contracts/{c['id']}/end", "tok-client", json={"role": "client"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(float(r.json()["kill_fee"]), 3800 * main.KILL_FEE_SHARE)
+        self.assertTrue(any(n["recipient_id"] == f["id"] and "kill fee" in n["body"] for n in self.fake.tables["notifications"]))
+
+    def test_work_is_approved_automatically_after_seven_days(self):
+        p, f, c = self.hire()
+        r = self.call("POST", f"/contracts/{c['id']}/milestones/1/submit", "tok-free",
+                      json={"freelancer_id": f["id"], "note": "The app is ready for review."})
+        self.assertEqual(r.status_code, 200, r.text)
+        m = next(x for x in self.fake.tables["milestones"] if x["contract_id"] == c["id"])
+        self.assertEqual(m["status"], "submitted")
+        self.call("GET", "/state", "tok-free")
+        self.assertEqual(m["status"], "submitted")  # not yet: only a moment has passed
+        m["submitted_at"] = (date.today() - timedelta(days=main.AUTO_APPROVE_DAYS + 1)).isoformat() + "T09:00:00+00:00"
+        self.call("GET", "/state", "tok-free")
+        self.assertEqual(m["status"], "approved")
+        self.assertTrue(any(n["recipient_type"] == "client" and "automatically" in n["body"] for n in self.fake.tables["notifications"]))
+
+    def test_freelancer_surname_and_location_stay_private_until_they_apply(self):
+        self.call("POST", "/clients", "tok-client", json={"name": "Lotus Yoga"})
+        p = self.call("POST", "/projects", "tok-client", json=PROJECT).json()["project"]
+        f = self.call("POST", "/freelancers", "tok-free", json={**PROFILE, "location": "Lisbon, Portugal"}).json()
+        seen = lambda token: next(x for x in self.call("GET", "/state", token).json()["freelancers"] if x["id"] == f["id"])
+        for view in (seen("tok-client"), self.call("GET", f"/freelancers/{f['id']}", "tok-client").json(),
+                     next(x for x in self.call("GET", "/freelancers", "tok-client").json() if x["id"] == f["id"])):
+            self.assertEqual((view["name"], view["location"]), ("Ana R.", ""))
+        self.assertEqual(seen("tok-free")["name"], "Ana Real")  # you always see yourself
+        r = self.call("POST", f"/projects/{p['id']}/proposals", "tok-free",
+                      json={"freelancer_id": f["id"], "cover_letter": COVER, "bid": 3800, "days": 30})
+        self.assertEqual(r.status_code, 201, r.text)
+        self.assertEqual((seen("tok-client")["name"], seen("tok-client")["location"]), ("Ana Real", "Lisbon, Portugal"))
+
+    def test_managed_projects_show_gigwise_not_the_company_until_hire(self):
+        self.call("POST", "/clients", "tok-client", json={"name": "Lotus Yoga"})
+        p = self.call("POST", "/projects", "tok-client", json={**PROJECT, "managed": True, "private_brief": "Repo access on hire."}).json()["project"]
+        self.assertTrue(p["managed"] and p["nda_required"])  # managed always needs an NDA
+        f = self.call("POST", "/freelancers", "tok-free", json=PROFILE).json()
+        st = self.call("GET", "/state", "tok-free").json()
+        proj = next(x for x in st["projects"] if x["id"] == p["id"])
+        self.assertEqual(proj["client_id"], main.GIGWISE["id"])
+        self.assertIn(main.GIGWISE["id"], [c["id"] for c in st["clients"]])
+        self.assertEqual(self.call("GET", f"/projects/{p['id']}", "tok-free").json()["clients"]["name"], main.GIGWISE["name"])
+        self.assertEqual(self.call("GET", f"/projects/{p['id']}", "tok-client").json()["clients"]["name"], "Lotus Yoga")
+        # Invites and offers say Gigwise too
+        self.call("POST", f"/projects/{p['id']}/invites", "tok-client", json={"freelancer_id": f["id"], "message": "Would you apply?"})
+        self.call("POST", f"/projects/{p['id']}/nda", "tok-free", json={"freelancer_id": f["id"], "signer_name": "Ana Real", "agree": True})
+        q = self.call("POST", f"/projects/{p['id']}/proposals", "tok-free",
+                      json={"freelancer_id": f["id"], "cover_letter": COVER, "bid": 3800, "days": 30}).json()
+        o = self.offer_for(q)
+        mine = [n["body"] for n in self.fake.tables["notifications"] if n["recipient_id"] == f["id"]]
+        self.assertTrue(mine and all("Lotus Yoga" not in b for b in mine), mine)
+        # Once hired, the freelancer sees who the client is
+        self.call("POST", f"/offers/{o['id']}/accept", "tok-free", json={"freelancer_id": f["id"], "accept_terms": True})
+        proj = next(x for x in self.call("GET", "/state", "tok-free").json()["projects"] if x["id"] == p["id"])
+        self.assertEqual(proj["client_id"], p["client_id"])
+
+    def test_verified_record_and_insights_come_from_real_work_only(self):
+        p, f, c = self.hire()
+        r = self.call("POST", f"/contracts/{c['id']}/milestones/1/submit", "tok-free",
+                      json={"freelancer_id": f["id"], "note": "The app is ready for review."})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.call("POST", f"/contracts/{c['id']}/milestones/1/approve", "tok-client").status_code, 200)
+        self.assertEqual(self.call("POST", f"/contracts/{c['id']}/end", "tok-client", json={"role": "client"}).status_code, 200)
+        # Another signed-in user (no part in this contract) sees the totals, not the contract
+        self.call("POST", "/clients", "tok-other", json={"name": "Someone Else"})
+        st = self.call("GET", "/state", "tok-other").json()
+        rec = next(x for x in st["freelancers"] if x["id"] == f["id"])["record"]
+        self.assertEqual((rec["jobs_done"], rec["milestones_approved"], rec["on_time"]), (1, 1, 100))
+        self.assertNotIn(c["id"], [x["id"] for x in st["contracts"]])
+        self.assertEqual(self.call("GET", f"/freelancers/{f['id']}", "tok-other").json()["record"]["jobs_done"], 1)
+        # Insights see this world's hire, and the demo's history is separate
+        real = self.call("GET", "/insights/matching", "tok-other").json()
+        self.assertEqual(real["hires"], 1)
+        demo = self.call("GET", "/insights/matching").json()
+        self.assertNotIn(p["id"], str(demo))
 
     def test_demo_reset_keeps_real_accounts(self):
         p, f, q = self.make_pair()

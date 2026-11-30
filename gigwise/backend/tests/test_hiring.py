@@ -47,9 +47,9 @@ class Hiring(unittest.TestCase):
         self.assertEqual(self.api.get("/offers", params={"role": "freelancer", "freelancer_id": "f02"}).json()[0]["id"], o["id"])
 
         # only Daniel can accept; a pending offer blocks withdrawing or editing the proposal
-        self.assertEqual(self.api.post(f"/offers/{o['id']}/accept", json={"freelancer_id": "f10"}).status_code, 403)
+        self.assertEqual(self.api.post(f"/offers/{o['id']}/accept", json={"freelancer_id": "f10", "accept_terms": True}).status_code, 403)
         self.assertEqual(self.api.post("/proposals/q1/withdraw", params={"freelancer_id": "f02"}).status_code, 409)
-        c = self.api.post(f"/offers/{o['id']}/accept", json={"freelancer_id": "f02"})
+        c = self.api.post(f"/offers/{o['id']}/accept", json={"freelancer_id": "f02", "accept_terms": True})
         self.assertEqual(c.status_code, 201, c.text)
         c = c.json()
         self.assertEqual([m["status"] for m in c["milestones"]], ["active", "pending"])
@@ -116,7 +116,7 @@ class Hiring(unittest.TestCase):
         o2 = self.api.post(f"/proposals/{q['id']}/offers", json={"rate": 52, "weekly_limit": 25}).json()
         self.assertEqual(self.api.post(f"/offers/{o2['id']}/withdraw").json()["status"], "withdrawn")
         o3 = self.api.post(f"/proposals/{q['id']}/offers", json={"rate": 50, "weekly_limit": 25}).json()
-        c = self.api.post(f"/offers/{o3['id']}/accept", json={"freelancer_id": "f01"}).json()
+        c = self.api.post(f"/offers/{o3['id']}/accept", json={"freelancer_id": "f01", "accept_terms": True}).json()
         self.assertEqual((c["type"], c["rate"], c["milestones"]), ("hourly", 50, []))
         end = self.api.post(f"/contracts/{c['id']}/end", json={"role": "freelancer", "freelancer_id": "f01"})
         self.assertEqual(end.json()["status"], "ended")
