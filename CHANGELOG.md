@@ -9,6 +9,22 @@ A **small fix** bumps the last number (`v2.1` → `v2.1.1`).
 
 ---
 
+## v2.3.2 · 2026-11-30 · "Try the demo" is back on the site
+
+**By:** aiteam27-maker with Claude Code
+**Why:** The team wants to open the investor demo straight from the site during presentations.
+This undoes the button removal from v2.2.4.
+
+**Changed** (`gigwise/frontend/index.html`)
+- **Try the demo** is back under the search bar on the home page ("Just looking? Try the demo")
+  and at the bottom of the Log in / Sign up window. The home-page link is hidden while you're
+  already in the demo.
+- Kept from v2.2.4: the direct link `/app/?demo` still works, and the live site still never falls
+  back to offline sample data when the server is slow.
+- `gigwise/backend/README.md`: describes both ways into the demo.
+
+---
+
 ## v2.3.1 · 2026-11-30 · "How big is it?" when posting a fixed-price project
 
 **By:** aiteam27-maker with Claude Code

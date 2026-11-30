@@ -91,7 +91,8 @@ Full details and a "Try it out" button for each one: http://localhost:8000/docs
 The database holds two separate worlds:
 
 - **Demo** (`world = 'demo'`): the sample marketplace for presentations. It opens without logging in
-  from a private link, `https://gigwise-sg.onrender.com/app/?demo` ("Exit demo" leaves it). "You" are
+  from **Try the demo** (on the home page and in the login window) or the direct link
+  `https://gigwise-sg.onrender.com/app/?demo` ("Exit demo" leaves it). "You" are
   the demo client Pulse Fit, or any demo freelancer. Anyone with the link can change the demo, and
   reset is off on the live site, so restore it with `.venv/bin/python -m seed.seed` (demo data only).
 - **Real** (`world = 'real'`): people who sign up. They log in with email and password or Google
