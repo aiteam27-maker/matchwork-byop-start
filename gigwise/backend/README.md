@@ -14,15 +14,18 @@ The frontend (`gigwise/frontend/index.html`) uses this API when it's running (**
 |---|---|
 | `app/main.py` | The API endpoints |
 | `app/matching.py` | The match score: same formula and results as the frontend |
+| `app/record.py` | Verified work history: each freelancer's totals from contracts on Gigwise |
+| `app/learning.py` | Learns from outcomes: measures the score against hires and suggests weights |
 | `app/db.py` | Supabase connection, reads settings from `.env` |
 | `sql/schema.sql` | Database tables, to run once in Supabase |
+| `sql/002_login.sql`, `sql/003_nda.sql`, `sql/004_trust.sql` | Updates to run once, in order, after `schema.sql` |
 | `seed/` | Demo data and the script that loads it |
 | `tests/` | Checks that the Python score matches the frontend |
 | `.env.example` | Template for your settings. Your real `.env` is never committed |
 
 ## One-time setup
 
-**1. Create the tables.** In Supabase, open **SQL Editor → New query**, paste all of `sql/schema.sql`, and click **Run**.
+**1. Create the tables.** In Supabase, open **SQL Editor → New query**, paste all of `sql/schema.sql`, and click **Run**. Then do the same with `sql/002_login.sql`, `sql/003_nda.sql` and `sql/004_trust.sql`, in that order.
 
 **2. Add your keys.** Open `gigwise/backend/.env` and fill in:
 - `SUPABASE_SERVICE_ROLE_KEY`: in Supabase, go to **Project Settings → API Keys** and copy the **secret** key. Keep it private; it bypasses all security rules.
@@ -73,10 +76,11 @@ Full details and a "Try it out" button for each one: http://localhost:8000/docs
 | Profiles | `POST /clients`, `PUT /clients/me` (signed-in users' client profile) |
 | Freelancers | `GET /freelancers` (filters: q, category, max_rate, min_rating, available), `GET /freelancers/{id}`, `POST /freelancers` (create profile), `PUT /freelancers/{id}` (edit profile) |
 | Projects | `GET /projects` (filters), `GET /projects/{id}`, `POST /projects` (fixed or hourly; detects skills if blank; returns matches), `PUT /projects/{id}` (edit your own, before anyone is hired), `DELETE /projects/{id}` (your own, before anyone is hired; refunds applicants' Connects) |
-| Matching | `GET /projects/{id}/matches`, `GET /freelancers/{id}/matches` (reverse matching) |
+| Matching | `GET /projects/{id}/matches`, `GET /freelancers/{id}/matches` (reverse matching), `GET /insights/matching` (how well the score predicts hires, and suggested weights; totals only) |
 | Invites | `POST /projects/{id}/invites` |
+| Confidential projects | `POST /projects/{id}/nda` (sign a project's NDA as your freelancer profile). Projects with `nda_required` keep `private_brief` from everyone except the owner and freelancers who signed, in every endpoint and in `GET /state`; applying needs a signature first |
 | Proposals | `GET /projects/{id}/proposals`, `POST /projects/{id}/proposals` (Connects, screening answers), `PATCH /proposals/{id}`, `POST /proposals/{id}/shortlist`, `/decline`, `/withdraw` |
-| Offers | `POST /proposals/{id}/offers` (milestones or hourly terms), `GET /offers`, `GET /offers/{id}`, `POST /offers/{id}/accept`, `/decline`, `/withdraw` |
+| Offers | `POST /proposals/{id}/offers` (milestones or hourly terms), `GET /offers`, `GET /offers/{id}`, `POST /offers/{id}/accept` (needs `"accept_terms": true`: the Gigwise standard terms), `/decline`, `/withdraw` |
 | Contracts | `GET /contracts`, `GET /contracts/{id}`, `POST /contracts/{id}/milestones/{n}/submit`, `/approve`, `/request-changes`, `POST /contracts/{id}/end`, `POST /contracts/{id}/back-out` (freelancer, before delivering anything; reopens the project) |
 | Reviews | `POST /contracts/{id}/reviews` (both directions, after the contract ends; updates rating and Job Success) |
 | Saved | `GET/PUT/DELETE /freelancers/{id}/saved-jobs/{project_id}`, `GET /saved-freelancers`, `PUT/DELETE /saved-freelancers/{id}` |
@@ -117,6 +121,44 @@ are demo visitors. The data all screens use comes from `GET /state`, which is sc
 
 Without `SUPABASE_ANON_KEY` the app works as before: demo only, no login.
 
+## Confidential projects (NDA)
+
+A client can mark a project **confidential**. Its normal description stays public (matching uses it),
+and its **private details** (`private_brief`) are only sent to the project's owner and to freelancers
+who have e-signed the project's NDA with `POST /projects/{id}/nda`. Freelancers can't apply until they
+have signed. The client sees who signed and when, and gets a notification for each signature.
+Each signature records the signer's name, the NDA version (`gigwise-nda-1`) and the time.
+
+**Setup** (once): run `sql/003_nda.sql` in the Supabase SQL Editor. Until then everything else works
+as before, and saving a confidential project explains that the update is needed.
+
+The NDA wording in `gigwise/frontend/index.html` (`ndaText`) is a draft. Have a lawyer review it, and
+change `NDA_V` in the frontend and `NDA_VERSION` in `app/main.py` together whenever the wording changes.
+
+## Standard terms, freelancer protections and managed projects
+
+- **Standard terms.** Accepting an offer needs `"accept_terms": true`. The contract records the terms version
+  (`TERMS_VERSION`, `gigwise-terms-1`) and when they were accepted. The wording is `termsText` in the frontend.
+  It covers confidentiality, the client owning each milestone's work once approved, 7-day reviews, the kill fee,
+  and payments being settled directly for now.
+- **Automatic approval.** Work submitted more than `AUTO_APPROVE_DAYS` (7) days ago with no response is approved,
+  and both sides are told. It runs whenever anyone loads `GET /state`.
+- **Kill fee.** When a client ends a fixed-price contract, the contract records `kill_fee`: submitted work in full
+  plus `KILL_FEE_SHARE` (25%) of the milestone in progress. The freelancer is told the amount. Gigwise doesn't move
+  money, so this is a record for both sides.
+- **Freelancer privacy.** For signed-in clients, freelancers show as first name and initial with no location, until
+  they apply to (or are hired on) one of that client's projects. This applies in `GET /state`, `GET /freelancers` and
+  `GET /freelancers/{id}`. Freelancers always see their own profile in full. The demo is unchanged.
+- **Managed projects** (`"managed": true` when posting or editing). An NDA is always required, and until a freelancer
+  is hired on the project they see "Gigwise (managed project)" in place of the company. That covers the project
+  endpoints, `GET /state`, and every invite, proposal, offer and withdrawal message.
+
+**Setup** (once): run `sql/004_trust.sql` in the Supabase SQL Editor. Until then everything works as before, except
+that contracts don't record the terms version, kill fees or submission times, and managed projects can't be saved.
+
+The terms wording is a draft. Have a lawyer review it, and change `TERMS_V` in the frontend and `TERMS_VERSION` in
+`app/main.py` together whenever it changes.
+
 ## Skill catalog
 
 Skills come from one catalog, `gigwise/frontend/taxonomy.js`: 12 categories, 35 specialties and about 240 skills, plus accepted alternative spellings ("ReactJS" is saved as "React"). The frontend and backend both read that file. The API only accepts catalog skills (up to 10 per project, 15 per profile), so clients and freelancers always use the same names, which keeps skill matching accurate. To add a skill, edit that file and deploy.
@@ -137,3 +179,29 @@ With `ANTHROPIC_API_KEY` set (in `.env` locally, and in Render's Environment for
 - **Security.** Every table has Row Level Security on with no rules, so the public anon key can't read anything. Only this backend, using the secret key, can.
 - **Fairness.** The score never uses name, location or other personal attributes. A test checks this.
 - **No payments.** Milestone amounts track the work only.
+
+## Verified work history and learning from outcomes
+
+**Verified on Gigwise.** Each freelancer's record is counted only from contracts on Gigwise (`app/record.py`):
+jobs completed, milestones approved, on-time delivery (work submitted by its due date), repeat clients, rating from
+Gigwise clients, and back-outs. It comes with every freelancer in `GET /state` and in `GET /freelancers/{id}` as
+`record`. Only the totals are sent, never other people's contracts. Freelancers can't edit it. The frontend's offline
+demo counts the same way (`trackRecord` in `index.html`).
+
+**A match score that learns.** Every invite, proposal, shortlist, offer, hire and back-out is logged in `match_events`
+with the score at the time. `app/learning.py` looks at every project where someone was hired and compares the person
+hired with the other candidates:
+- the hire rate in each score band, and how often the highest-scored candidate was the one hired
+- each signal's **lift** (how much higher it was for the people hired), and from that, **suggested weights**,
+  once there are at least 10 hires and 30 candidates
+
+The suggestion is never applied automatically, because the weights must stay identical in the frontend and the
+backend, and users see them. Once a month:
+
+```
+cd gigwise/backend && .venv/bin/python -m app.learning
+```
+
+or open `/app/#/insights` on the live site. To apply a suggestion, change `WEIGHTS` in `app/matching.py` and `W` in
+`gigwise/frontend/index.html` together, run the tests, and log it in the changelog. The matches page also tells
+clients "So far, X% of hires went to a Strong or Top match" once there are at least 5 hires.

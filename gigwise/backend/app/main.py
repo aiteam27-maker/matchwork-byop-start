@@ -21,7 +21,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from . import ai, matching
+from . import ai, learning, matching, record
 from .auth import AuthMiddleware, current_user, request_cache
 from .db import NotConfigured, allowed_origins, get_client, settings_problem
 
@@ -246,6 +246,15 @@ class ProjectIn(BaseModel):
     duration: Literal["Less than 1 month", "1 to 3 months", "3 to 6 months", "More than 6 months"] = "1 to 3 months"
     deadline: Optional[date] = None
     questions: List[str] = Field(default_factory=list, max_length=3)
+    nda_required: bool = Field(False, description="Freelancers must sign an NDA in Gigwise before reading private_brief or applying")
+    managed: bool = Field(False, description="Hire through Gigwise: freelancers see Gigwise, not your company, until hired. Always needs an NDA")
+    private_brief: str = Field("", max_length=10000, description="Private details, shown only to you and to freelancers who signed the NDA")
+
+
+class NdaSignIn(BaseModel):
+    freelancer_id: str
+    signer_name: str = Field(min_length=2, max_length=120)
+    agree: bool
 
 
 class ProposalIn(BaseModel):
@@ -390,7 +399,7 @@ def update_client_profile(body: ClientIn):
 @app.get("/freelancers", tags=["freelancers"])
 def list_freelancers(q: str = "", category: str = "", max_rate: Optional[float] = None,
                      min_rating: Optional[float] = None, available: Optional[bool] = None):
-    out = []
+    out, shown = [], revealed_freelancers()
     for f in all_freelancers():
         text = f"{f['name']} {f['title']} {' '.join(f['skills'])} {f['bio']}".lower()
         if q and q.lower() not in text:
@@ -404,7 +413,7 @@ def list_freelancers(q: str = "", category: str = "", max_rate: Optional[float] 
             continue
         if available is not None and f["available"] != available:
             continue
-        out.append(with_badges(f))
+        out.append(with_badges(f if shown is None or f["id"] in shown else private_freelancer(f)))
     return out
 
 
@@ -421,7 +430,37 @@ def get_freelancer(freelancer_id: str):
             proj = by_id[r["contract_id"]].get("projects") or {}
             reviews.append({**r, "project_title": proj.get("title"),
                             "client_name": (proj.get("clients") or {}).get("name")})
-    return {**with_badges(f), "reviews": reviews}
+    shown = revealed_freelancers()
+    ms = rows(db().table("milestones").select("*").in_("contract_id", list(by_id))) if by_id else []
+    rv = rows(db().table("reviews").select("*").in_("contract_id", list(by_id))) if by_id else []
+    full = rows(db().table("contracts").select("*").eq("freelancer_id", freelancer_id))
+    projs = {c["project_id"]: one_any("projects", c["project_id"]) or {} for c in full}
+    rec = record.track_record(freelancer_id, full, ms, rv, projs, backed_out_counts().get(freelancer_id, 0))
+    return {**with_badges(f if shown is None or f["id"] in shown else private_freelancer(f)), "reviews": reviews,
+            "record": rec}
+
+
+def backed_out_counts() -> Dict[str, int]:
+    """How many times each freelancer backed out of a job (part of the verified record)."""
+    try:
+        evs = rows(db().table("match_events").select("freelancer_id").eq("event", "backed_out"))
+    except Exception:
+        return {}
+    out: Dict[str, int] = {}
+    for e in evs:
+        if e.get("freelancer_id"):
+            out[e["freelancer_id"]] = out.get(e["freelancer_id"], 0) + 1
+    return out
+
+
+@app.get("/insights/matching", tags=["matching"])
+def matching_insights():
+    """How well the match score predicts hires in your world, and the weights the outcomes suggest.
+    Totals only: no names, projects or scores of individual people."""
+    ps, fs = parallel(lambda: rows(db().table("projects").select("*").eq("world", world())), all_freelancers)
+    projects = {p["id"]: p for p in ps}
+    events = [e for e in rows(db().table("match_events").select("*")) if e.get("project_id") in projects]
+    return learning.report(events, projects, {f["id"]: f for f in fs})
 
 
 @app.get("/freelancers/{freelancer_id}/matches", tags=["matching"])
@@ -443,7 +482,7 @@ def list_projects(status: str = "open", mine: bool = False, q: str = "", categor
         query = query.eq("status", status)
     if mine:
         query = query.eq("client_id", me_client()["id"])
-    out = []
+    out, signed, hired_on = [], my_nda_projects(), my_hired_projects()
     for p in rows(query):
         if q and q.lower() not in f"{p['title']} {p['description']} {' '.join(p['skills'])}".lower():
             continue
@@ -452,7 +491,7 @@ def list_projects(status: str = "open", mine: bool = False, q: str = "", categor
             continue
         if min_budget is not None and float(p["budget"]) < min_budget:
             continue
-        out.append({**p, "connects_cost": matching.connects_cost(p)})
+        out.append({**mask_managed(guard_brief(p, signed), hired_on), "connects_cost": matching.connects_cost(p)})
     return out
 
 
@@ -463,7 +502,161 @@ def get_project(project_id: str):
         raise HTTPException(404, "Project not found")
     p = r[0]
     count = len(rows(db().table("proposals").select("id").eq("project_id", project_id)))
-    return {**p, "proposal_count": count + p["extra_proposals"], "connects_cost": matching.connects_cost(p)}
+    return {**mask_managed(guard_brief(p, my_nda_projects()), my_hired_projects()), "proposal_count": count + p["extra_proposals"],
+            "connects_cost": matching.connects_cost(p)}
+
+
+# ---------------------------------------------------------------- trust: terms, protections, privacy, managed
+TERMS_VERSION = "gigwise-terms-1"
+AUTO_APPROVE_DAYS = 7
+KILL_FEE_SHARE = 0.25  # of the milestone in progress, when the client ends a contract early
+GIGWISE = {"id": "c_gigwise", "name": "Gigwise (managed project)", "rating": None, "hires": 0}
+
+
+def with_optional(run_full, run_basic, keys):
+    """Write with new columns; if the database doesn't have them yet (004_trust.sql not run), write without."""
+    try:
+        return run_full()
+    except Exception as e:
+        if any(k in str(e) for k in keys):
+            return run_basic()
+        raise
+
+
+def as_seen(p: Dict[str, Any], client: Dict[str, Any]) -> str:
+    """The client's name in messages a freelancer reads before being hired: Gigwise on managed projects."""
+    return "Gigwise" if p.get("managed") else client["name"]
+
+
+def short_name(name: str) -> str:
+    parts = (name or "").split()
+    return f"{parts[0]} {parts[-1][0]}." if len(parts) > 1 else (name or "")
+
+
+def private_freelancer(f: Dict[str, Any]) -> Dict[str, Any]:
+    """Freelancer privacy: clients see a first name and initial, and no location, until the freelancer applies to them."""
+    return {**f, "name": short_name(f["name"]), "location": "", "private": True}
+
+
+def revealed_freelancers() -> Optional[set]:
+    """Freelancers whose full name and location you may see, or None for "everyone" (the demo).
+    You always see yourself; a client sees freelancers who applied to or are hired on their projects."""
+    a = actor()
+    if a.world == "demo":
+        return None
+    out = {a.freelancer["id"]} if a.freelancer else set()
+    if a.client:
+        mine = [p["id"] for p in rows(db().table("projects").select("id").eq("client_id", a.client["id"]))]
+        if mine:
+            out |= {q["freelancer_id"] for q in rows(db().table("proposals").select("freelancer_id").in_("project_id", mine))}
+            out |= {c["freelancer_id"] for c in rows(db().table("contracts").select("freelancer_id").in_("project_id", mine))}
+    return out
+
+
+def approve_and_advance(c, m, p, f, client_name: str, auto: bool = False):
+    """Approve submitted work, start the next milestone, and tell both sides. Used by the client's
+    Approve button and by automatic approval after AUTO_APPROVE_DAYS days without a response."""
+    _, nxt = parallel(
+        lambda: db().table("milestones").update({"status": "approved"}).eq("id", m["id"]).execute(),
+        lambda: rows(db().table("milestones").select("*").eq("contract_id", c["id"]).eq("status", "pending")
+                     .order("position").limit(1)))
+    what = (f"“{m['title']}” was approved automatically after {AUTO_APPROVE_DAYS} days without a response"
+            if auto else f"{client_name} approved “{m['title']}”")
+    after = [
+        lambda: thread_note(p["id"], f["id"], ("system", what)),
+        lambda: notify("freelancer", f["id"], what + (f". Next up: “{nxt[0]['title']}”" if nxt else ""), f"#/contract/{c['id']}"),
+    ]
+    if auto:
+        after.append(lambda: notify("client", p["client_id"], what, f"#/contract/{c['id']}"))
+    if nxt:
+        after.append(lambda: db().table("milestones").update({"status": "active"}).eq("id", nxt[0]["id"]).execute())
+    parallel(*after)
+
+
+def auto_approve_overdue() -> int:
+    """Freelancer guarantee: work submitted more than AUTO_APPROVE_DAYS days ago with no response from the
+    client is approved automatically. Runs whenever someone loads the app. Returns how many were approved."""
+    try:
+        subs = rows(db().table("milestones").select("*").eq("status", "submitted"))
+    except Exception:
+        return 0
+    cutoff = datetime.now(timezone.utc).timestamp() - AUTO_APPROVE_DAYS * 86400
+    due = [m for m in subs if m.get("submitted_at")
+           and datetime.fromisoformat(str(m["submitted_at"]).replace("Z", "+00:00")).timestamp() < cutoff]
+    for m in due:
+        c = one_any("contracts", m["contract_id"])
+        if not c or c["status"] != "active":
+            continue
+        p, f = one_any("projects", c["project_id"]), one_any("freelancers", c["freelancer_id"])
+        if p and f:
+            approve_and_advance(c, m, p, f, "", auto=True)
+    return len(due)
+
+
+def one_any(table: str, row_id: str) -> Optional[Dict[str, Any]]:
+    """One row by id in any world (for background work like automatic approval)."""
+    r = rows(db().table(table).select("*").eq("id", row_id))
+    return r[0] if r else None
+
+
+def mask_managed(p: Dict[str, Any], hired_on: set) -> Dict[str, Any]:
+    """A managed project as a freelancer sees it before being hired: Gigwise in place of the company."""
+    a = actor()
+    if not p.get("managed") or a.world == "demo" or (a.client and p.get("client_id") == a.client["id"]) \
+            or p["id"] in hired_on:
+        return p
+    out = {**p, "client_id": GIGWISE["id"]}
+    if "clients" in p:
+        out["clients"] = {"name": GIGWISE["name"], "rating": None, "hires": 0}
+    return out
+
+
+def my_hired_projects() -> set:
+    a = actor()
+    if a.world != "real" or not a.freelancer:
+        return set()
+    return {c["project_id"] for c in rows(db().table("contracts").select("project_id").eq("freelancer_id", a.freelancer["id"]))}
+
+
+# ---------------------------------------------------------------- confidential projects (NDA)
+NDA_VERSION = "gigwise-nda-1"
+
+
+def needs_nda_update(fields: Dict[str, Any], run):
+    """Run a write. If it uses the NDA columns and the database hasn't had 003_nda.sql yet, say so clearly."""
+    try:
+        return run()
+    except Exception as e:
+        if "nda_required" in fields and ("nda_required" in str(e) or "private_brief" in str(e)):
+            raise HTTPException(503, "Confidential projects need a one-time database update: run "
+                                     "gigwise/backend/sql/003_nda.sql in the Supabase SQL Editor.")
+        if "managed" in fields and "managed" in str(e):
+            raise HTTPException(503, "Managed projects need a one-time database update: run "
+                                     "gigwise/backend/sql/004_trust.sql in the Supabase SQL Editor.")
+        raise
+
+
+def my_nda_projects() -> set:
+    """Projects whose NDA you (your freelancer profile) have signed. Empty if the table doesn't exist yet."""
+    a = actor()
+    if a.world != "real" or not a.freelancer:
+        return set()
+    try:
+        return {s["project_id"] for s in rows(db().table("nda_signatures").select("project_id")
+                                             .eq("freelancer_id", a.freelancer["id"]))}
+    except Exception:
+        return set()
+
+
+def guard_brief(p: Dict[str, Any], signed: set) -> Dict[str, Any]:
+    """Remove a confidential project's private details unless you own it or signed its NDA.
+    The investor demo is sample data that visitors explore as any freelancer, so it isn't redacted."""
+    a = actor()
+    if not p.get("nda_required") or a.world == "demo":
+        return p
+    if (a.client and p.get("client_id") == a.client["id"]) or p["id"] in signed:
+        return p
+    return {**p, "private_brief": "", "brief_locked": True}
 
 
 def project_fields(body: ProjectIn, freelancers: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -495,6 +688,9 @@ def project_fields(body: ProjectIn, freelancers: List[Dict[str, Any]]) -> Dict[s
         "deadline": body.deadline.isoformat() if body.deadline else None,
         "questions": [q.strip() for q in body.questions if q.strip()][:3],
         "category": body.category if body.category else matching.category_of(skills),
+        **({"nda_required": body.nda_required or body.managed, "private_brief": body.private_brief.strip()}
+           if body.nda_required or body.managed or body.private_brief.strip() else {}),
+        **({"managed": True} if body.managed else {}),
     }
 
 
@@ -503,7 +699,7 @@ def create_project(body: ProjectIn):
     """Post a project as yourself (the demo client in the demo). Returns the project and its ranked matches."""
     client, freelancers = parallel(me_client, all_freelancers)
     row = {"client_id": client["id"], "world": world(), **project_fields(body, freelancers)}
-    p = rows(db().table("projects").insert(row))[0]
+    p = rows(needs_nda_update(row, lambda: db().table("projects").insert(row)))[0]
     return {"project": p, "matches": matching.rank_freelancers(p, freelancers)}
 
 
@@ -517,12 +713,16 @@ def edit_project(project_id: str, body: ProjectIn):
     if p["status"] != "open" or contracts:
         raise HTTPException(409, "You've hired someone for this project, so it can't be edited")
     changes = project_fields(body, freelancers)
+    if "nda_required" in p and "nda_required" not in changes:
+        changes.update({"nda_required": False, "private_brief": ""})  # switched off
+    if p.get("managed") and "managed" not in changes:
+        changes["managed"] = False
     proposals, threads = parallel(
         lambda: rows(db().table("proposals").select("freelancer_id").eq("project_id", p["id"])),
         lambda: rows(db().table("threads").select("freelancer_id").eq("project_id", p["id"])))
     if proposals and changes["questions"] != (p.get("questions") or []):
         raise HTTPException(409, "Freelancers have already answered your screening questions, so they can't be changed")
-    updated = rows(db().table("projects").update(changes).eq("id", p["id"]))[0]
+    updated = rows(needs_nda_update(changes, lambda: db().table("projects").update(changes).eq("id", p["id"])))[0]
     for fid in {q["freelancer_id"] for q in proposals} | {t["freelancer_id"] for t in threads}:
         notify("freelancer", fid, f"The client updated “{updated['title']}”", f"#/project/{p['id']}")
     return {"project": updated, "matches": matching.rank_freelancers(updated, freelancers)}
@@ -575,14 +775,14 @@ def invite(project_id: str, body: InviteIn):
         raise HTTPException(409, "This project is no longer open")
 
     def chat():
-        t, (_, msg) = thread_note(p["id"], f["id"], ("system", f"{client['name']} invited {f['name']} to this project"),
+        t, (_, msg) = thread_note(p["id"], f["id"], ("system", f"{as_seen(p, client)} invited {short_name(f['name'])} to this project"),
                                   ("client", body.message.strip()))
         # Read markers use database timestamps, so clock differences can't hide new messages.
         db().table("threads").update({"invited": True, "client_read_at": msg["created_at"]}).eq("id", t["id"]).execute()
         return t
 
     t, _, _ = parallel(chat,
-                       lambda: notify("freelancer", f["id"], f"{client['name']} invited you to “{p['title']}”", f"#/project/{p['id']}"),
+                       lambda: notify("freelancer", f["id"], f"{as_seen(p, client)} invited you to “{p['title']}”", f"#/project/{p['id']}"),
                        lambda: log_event("invite", p, f))
     return {"thread_id": t["id"]}
 
@@ -600,6 +800,26 @@ def list_proposals(project_id: str):
     return out
 
 
+@app.post("/projects/{project_id}/nda", status_code=201, tags=["projects"])
+def sign_nda(project_id: str, body: NdaSignIn):
+    """Sign a confidential project's NDA as yourself. Unlocks its private details and lets you apply.
+    Signing twice is harmless: you get the first signature back."""
+    p, f = parallel(lambda: one("projects", project_id, "Project"), lambda: as_freelancer(body.freelancer_id))
+    if not p.get("nda_required"):
+        raise HTTPException(409, "This project doesn't need an NDA")
+    if not body.agree:
+        raise HTTPException(422, "Tick the box to agree to the NDA")
+    done = rows(db().table("nda_signatures").select("*").eq("project_id", p["id"]).eq("freelancer_id", f["id"]))
+    if done:
+        return done[0]
+    s = rows(db().table("nda_signatures").insert({
+        "project_id": p["id"], "freelancer_id": f["id"], "signer_name": body.signer_name.strip(),
+        "nda_version": NDA_VERSION}))[0]
+    parallel(lambda: notify("client", p["client_id"], f"{f['name']} signed the NDA for “{p['title']}”", f"#/matches/{p['id']}"),
+             lambda: log_event("nda_signed", p, f))
+    return s
+
+
 @app.post("/projects/{project_id}/proposals", status_code=201, tags=["proposals"])
 def submit_proposal(project_id: str, body: ProposalIn):
     p, f, already, thread = parallel(
@@ -612,6 +832,9 @@ def submit_proposal(project_id: str, body: ProposalIn):
         raise HTTPException(409, "This project is no longer open")
     if already:
         raise HTTPException(409, "You already applied to this project")
+    if p.get("nda_required") and not rows(db().table("nda_signatures").select("id")
+                                          .eq("project_id", p["id"]).eq("freelancer_id", f["id"])):
+        raise HTTPException(403, "Sign this project's NDA before applying")
     answers = [a.strip() for a in body.answers]
     if len(answers) != len(p["questions"]) or any(not a for a in answers):
         raise HTTPException(422, f"Answer all {len(p['questions'])} screening question(s)")
@@ -683,7 +906,7 @@ def _set_status(proposal_id: str, status: str, by_client: bool, freelancer_id: O
     else:
         updated, _, _, _ = parallel(
             update,
-            lambda: thread_note(p["id"], f["id"], ("system", f"{client['name']} {status} {f['name']}'s proposal")),
+            lambda: thread_note(p["id"], f["id"], ("system", f"{as_seen(p, client)} {status} {f['name']}'s proposal")),
             lambda: notify("freelancer", f["id"], f"Your proposal for “{p['title']}” was {status}", f"#/project/{p['id']}"),
             lambda: log_event("shortlist" if status == "shortlisted" else "decline", p, f))
     return updated
@@ -812,6 +1035,10 @@ class FreelancerAction(BaseModel):
     freelancer_id: str
 
 
+class AcceptIn(FreelancerAction):
+    accept_terms: bool = Field(False, description="The freelancer accepts the Gigwise standard terms (TERMS_VERSION)")
+
+
 class SubmitWorkIn(BaseModel):
     freelancer_id: str
     note: str = Field(min_length=5, max_length=3000)
@@ -881,9 +1108,9 @@ def send_offer(proposal_id: str, body: OfferIn):
         "project_id": p["id"], "freelancer_id": f["id"], "proposal_id": q["id"], "type": p["type"],
         "message": body.message.strip(), **terms,
     }))[0]
-    msgs = [("system", f"{client['name']} sent an offer: {offer_terms(o)}")] + ([("client", o["message"])] if o["message"] else [])
+    msgs = [("system", f"{as_seen(p, client)} sent an offer: {offer_terms(o)}")] + ([("client", o["message"])] if o["message"] else [])
     parallel(lambda: thread_note(p["id"], f["id"], *msgs),
-             lambda: notify("freelancer", f["id"], f"{client['name']} sent you an offer for “{p['title']}”", f"#/offer/{o['id']}"),
+             lambda: notify("freelancer", f["id"], f"{as_seen(p, client)} sent you an offer for “{p['title']}”", f"#/offer/{o['id']}"),
              lambda: log_event("offer", p, f))
     return o
 
@@ -923,22 +1150,25 @@ def _pending_offer(offer_id: str):
 
 
 @app.post("/offers/{offer_id}/accept", status_code=201, tags=["offers"])
-def accept_offer(offer_id: str, body: FreelancerAction):
+def accept_offer(offer_id: str, body: AcceptIn):
     """Freelancer accepts: the project is filled and a contract starts with the first milestone active."""
     o, p, f = _pending_offer(offer_id)
     check_role("freelancer", p, o, body.freelancer_id)
     if p["status"] != "open":
         raise HTTPException(409, "This project is no longer open")
+    if not body.accept_terms:
+        raise HTTPException(422, "Accept the Gigwise standard terms to accept this offer")
+    contract_row = {"project_id": p["id"], "freelancer_id": f["id"], "offer_id": o["id"], "type": o["type"],
+                    "rate": o.get("rate"), "weekly_limit": o.get("weekly_limit")}
 
     def count_hire():
         client = one("clients", p["client_id"], "Client")
         db().table("clients").update({"hires": int(client["hires"] or 0) + 1}).eq("id", client["id"]).execute()
 
     updates = [
-        lambda: rows(db().table("contracts").insert({
-            "project_id": p["id"], "freelancer_id": f["id"], "offer_id": o["id"], "type": o["type"],
-            "rate": o.get("rate"), "weekly_limit": o.get("weekly_limit"),
-        }))[0],
+        lambda: rows(with_optional(
+            lambda: db().table("contracts").insert({**contract_row, "terms_version": TERMS_VERSION, "terms_accepted_at": now_iso()}),
+            lambda: db().table("contracts").insert(contract_row), ["terms_version", "terms_accepted_at"]))[0],
         lambda: db().table("offers").update({"status": "accepted"}).eq("id", o["id"]).execute(),
         lambda: db().table("projects").update({"status": "hired", "hired_freelancer_id": f["id"]}).eq("id", p["id"]).execute(),
         count_hire,
@@ -980,8 +1210,8 @@ def withdraw_offer(offer_id: str):
     client = me_client()
     updated = parallel(
         lambda: rows(db().table("offers").update({"status": "withdrawn"}).eq("id", o["id"]))[0],
-        lambda: thread_note(p["id"], f["id"], ("system", f"{client['name']} withdrew the offer")),
-        lambda: notify("freelancer", f["id"], f"{client['name']} withdrew their offer for “{p['title']}”", f"#/project/{p['id']}"))[0]
+        lambda: thread_note(p["id"], f["id"], ("system", f"{as_seen(p, client)} withdrew the offer")),
+        lambda: notify("freelancer", f["id"], f"{as_seen(p, client)} withdrew their offer for “{p['title']}”", f"#/project/{p['id']}"))[0]
     return updated
 
 
@@ -1043,10 +1273,11 @@ def submit_milestone(contract_id: str, position: int, body: SubmitWorkIn):
     check_role("freelancer", p, c, body.freelancer_id)
     if m["status"] != "active":
         raise HTTPException(409, f"Only the active milestone can be submitted (this one is {m['status']})")
+    sub = {"status": "submitted", "note": body.note.strip(), "link": body.link.strip() or None, "changes_requested": None}
     updated = parallel(
-        lambda: rows(db().table("milestones").update({
-            "status": "submitted", "note": body.note.strip(), "link": body.link.strip() or None, "changes_requested": None,
-        }).eq("id", m["id"]))[0],
+        lambda: rows(with_optional(
+            lambda: db().table("milestones").update({**sub, "submitted_at": now_iso()}).eq("id", m["id"]),
+            lambda: db().table("milestones").update(sub).eq("id", m["id"]), ["submitted_at"]))[0],
         lambda: thread_note(p["id"], f["id"], ("system", f"{f['name']} submitted “{m['title']}” for review")),
         lambda: notify("client", p["client_id"], f"{f['name']} submitted “{m['title']}” for your review", f"#/contract/{c['id']}"))[0]
     return updated
@@ -1058,20 +1289,7 @@ def approve_milestone(contract_id: str, position: int):
     check_role("client", p, c, None)
     if m["status"] != "submitted":
         raise HTTPException(409, "Only submitted work can be approved")
-    client = me_client()
-    _, nxt = parallel(
-        lambda: db().table("milestones").update({"status": "approved"}).eq("id", m["id"]).execute(),
-        lambda: rows(db().table("milestones").select("*").eq("contract_id", contract_id).eq("status", "pending")
-                     .order("position").limit(1)))
-    after = [
-        lambda: thread_note(p["id"], f["id"], ("system", f"{client['name']} approved “{m['title']}”")),
-        lambda: notify("freelancer", f["id"],
-                       f"{client['name']} approved “{m['title']}”" + (f". Next up: “{nxt[0]['title']}”" if nxt else ""),
-                       f"#/contract/{c['id']}"),
-    ]
-    if nxt:
-        after.append(lambda: db().table("milestones").update({"status": "active"}).eq("id", nxt[0]["id"]).execute())
-    parallel(*after)
+    approve_and_advance(c, m, p, f, me_client()["name"])
     return get_contract(contract_id)
 
 
@@ -1101,8 +1319,18 @@ def end_contract(contract_id: str, body: EndIn):
         raise HTTPException(409, "This contract has already ended")
     client = one("clients", p["client_id"], "Client") if body.role == "client" else None
     who = client["name"] if client else f["name"]
-    message = f"{who} ended the contract for “{p['title']}”. Leave feedback."
-    parallel(lambda: db().table("contracts").update({"status": "ended", "ended_at": now_iso()}).eq("id", c["id"]).execute(),
+    # Freelancer protection: if the client ends early, submitted work is owed in full and the milestone in
+    # progress at KILL_FEE_SHARE. Gigwise doesn't move money yet, so this is recorded and shown to both sides.
+    fee = 0.0
+    if body.role == "client" and c["type"] == "fixed":
+        ms = rows(db().table("milestones").select("status, amount").eq("contract_id", c["id"]))
+        fee = round(sum(float(m["amount"]) for m in ms if m["status"] == "submitted")
+                    + KILL_FEE_SHARE * sum(float(m["amount"]) for m in ms if m["status"] == "active"), 2)
+    message = f"{who} ended the contract for “{p['title']}”." + (
+        f" Under the Gigwise terms you're owed a kill fee of ${fee:,.2f}." if fee else "") + " Leave feedback."
+    ended = {"status": "ended", "ended_at": now_iso()}
+    parallel(lambda: with_optional(lambda: db().table("contracts").update({**ended, **({"kill_fee": fee} if fee else {})}).eq("id", c["id"]).execute(),
+                                   lambda: db().table("contracts").update(ended).eq("id", c["id"]).execute(), ["kill_fee"]),
              lambda: db().table("projects").update({"status": "ended"}).eq("id", p["id"]).execute(),
              lambda: thread_note(p["id"], f["id"], ("system", f"{who} ended the contract")),
              lambda: (notify("freelancer", f["id"], message, f"#/contract/{c['id']}") if body.role == "client"
@@ -1287,14 +1515,19 @@ _STATE_TABLES = {
     "clients": "id", "freelancers": "id", "projects": "created_at", "proposals": "created_at",
     "offers": "created_at", "contracts": "started_at", "milestones": "position", "reviews": "created_at",
     "threads": "created_at", "messages": "created_at", "notifications": "created_at",
-    "saved_jobs": "created_at", "saved_freelancers": "created_at",
+    "saved_jobs": "created_at", "saved_freelancers": "created_at", "nda_signatures": "signed_at",
 }
 
 
 def _load_table(item):
     table, order = item
     # db() inside the worker: each thread has its own connection (see app/db.py)
-    return table, db().table(table).select("*").order(order).execute().data or []
+    try:
+        return table, db().table(table).select("*").order(order).execute().data or []
+    except Exception:
+        if table == "nda_signatures":  # 003_nda.sql not run yet: nobody has signed anything
+            return table, []
+        raise
 
 
 def scope_state(data: Dict[str, List[Dict[str, Any]]], a: Actor) -> Dict[str, Any]:
@@ -1332,8 +1565,14 @@ def scope_state(data: Dict[str, List[Dict[str, Any]]], a: Actor) -> Dict[str, An
                                 if (n["recipient_type"] == "client" and n["recipient_id"] == my_c)
                                 or (n["recipient_type"] == "freelancer" and n["recipient_id"] == my_f)]
         my_contracts = {c["id"] for c in out["contracts"] if mine(c)}
+        # NDAs: the client sees who signed their projects; a freelancer sees their own signatures.
+        ndas = [s for s in data.get("nda_signatures", []) if mine(s)]
+        signed = {s["project_id"] for s in ndas if s["freelancer_id"] == my_f}
+        projects = [p if not p.get("nda_required") or p["id"] in my_pids or p["id"] in signed
+                    else {**p, "private_brief": "", "brief_locked": True} for p in projects]
     else:
         my_contracts = {c["id"] for c in out["contracts"]}
+        ndas = [s for s in data.get("nda_signatures", []) if pair_ok(s)]
     cset, tset = {c["id"] for c in out["contracts"]}, {t["id"] for t in out["threads"]}
     out["milestones"] = [m for m in data["milestones"] if m["contract_id"] in my_contracts]
     out["reviews"] = [r for r in data["reviews"] if r["contract_id"] in cset]
@@ -1341,7 +1580,21 @@ def scope_state(data: Dict[str, List[Dict[str, Any]]], a: Actor) -> Dict[str, An
     hide = lambda r: {k: v for k, v in r.items() if k != "user_id"}  # never hand out login ids
     out["clients"] = [hide(c) for c in clients]
     out["freelancers"] = [hide(f) for f in freelancers]
+    if w == "real":
+        # Freelancer privacy: full name and location only for yourself, and for clients you applied to or work for.
+        my_pids_all = {p["id"] for p in projects if a.client and p["client_id"] == a.client["id"]}
+        shown = ({a.freelancer["id"]} if a.freelancer else set()) \
+            | {q["freelancer_id"] for q in data["proposals"] if q["project_id"] in my_pids_all} \
+            | {c["freelancer_id"] for c in data["contracts"] if c["project_id"] in my_pids_all}
+        out["freelancers"] = [f if f["id"] in shown else private_freelancer(f) for f in out["freelancers"]]
+        # Managed projects: freelancers see Gigwise, not the company, until they're hired on it.
+        hired_on = {c["project_id"] for c in data["contracts"] if a.freelancer and c["freelancer_id"] == a.freelancer["id"]}
+        if any(p.get("managed") and p["id"] not in my_pids_all and p["id"] not in hired_on for p in projects):
+            projects = [{**p, "client_id": GIGWISE["id"]} if p.get("managed") and p["id"] not in my_pids_all
+                        and p["id"] not in hired_on else p for p in projects]
+            out["clients"].append(dict(GIGWISE))
     out["projects"] = projects
+    out["nda_signatures"] = ndas
     out["world"] = w
     if w == "demo":
         out["me"] = next((c for c in clients if c.get("is_demo_user")), None)
@@ -1359,8 +1612,13 @@ def state():
     """Everything the frontend needs to draw every screen for you, loaded in parallel."""
     db()  # fail fast with a clear message if not configured
     a = actor()
+    auto_approve_overdue()
     data = dict(_POOL.map(lambda item: contextvars.copy_context().run(_load_table, item), _STATE_TABLES.items()))
     out = scope_state(data, a)
+    # Verified work history: counted from every contract on Gigwise (before scoping, which hides other people's
+    # contracts), but only the totals are sent, never the contracts themselves.
+    recs = record.records_for([f["id"] for f in out["freelancers"]], data, backed_out_counts())
+    out["freelancers"] = [{**f, "record": recs.get(f["id"])} for f in out["freelancers"]]
     if a.world == "demo" and not out["me"]:
         raise HTTPException(500, "No demo client found. Run the seed script: python -m seed.seed")
     return out

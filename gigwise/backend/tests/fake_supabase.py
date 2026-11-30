@@ -16,7 +16,7 @@ from typing import Any, Dict, List
 
 NUMERIC_ID = {"match_events", "notifications", "reviews", "milestones", "messages"}
 PREFIX = {"clients": "c", "freelancers": "f", "projects": "p", "proposals": "q", "threads": "t", "offers": "o",
-          "contracts": "k"}
+          "contracts": "k", "nda_signatures": "n"}
 DEFAULTS = {
     "projects": {"world": "demo", "status": "open", "extra_proposals": 0, "questions": [], "skills_auto": False, "hired_freelancer_id": None},
     "proposals": {"status": "submitted", "answers": [], "links": [], "connects_spent": 0, "edited_at": None},
@@ -30,7 +30,7 @@ DEFAULTS = {
     "milestones": {"status": "pending", "note": None, "link": None, "changes_requested": None},
 }
 # Columns whose database default is now()
-NOW_DEFAULTS = {"contracts": "started_at"}
+NOW_DEFAULTS = {"contracts": "started_at", "nda_signatures": "signed_at"}
 
 
 class Result:
@@ -132,7 +132,8 @@ class Query:
 class FakeSupabase:
     def __init__(self, seed: Dict[str, List[Dict[str, Any]]]):
         names = ["clients", "freelancers", "projects", "proposals", "threads", "messages", "offers", "contracts",
-                 "milestones", "reviews", "notifications", "saved_jobs", "saved_freelancers", "match_events"]
+                 "milestones", "reviews", "notifications", "saved_jobs", "saved_freelancers", "match_events",
+                 "nda_signatures"]
         self.tables: Dict[str, List[Dict[str, Any]]] = {n: [] for n in names}
         self._users: Dict[str, Any] = {}
         self.counter = itertools.count(1)
