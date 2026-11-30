@@ -9,6 +9,89 @@ A **small fix** bumps the last number (`v2.1` → `v2.1.1`).
 
 ---
 
+## v2.3 · 2026-11-28 · Edit or delete a project; freelancers can back out
+
+**By:** aiteam27-maker with Claude Code
+**Why:** Once a client posted a project there was no way to fix a mistake in it or take it down, and a
+freelancer who accepted an offer couldn't change their mind.
+
+**Added**
+- **Edit** on each open project in My projects, and **Edit project** on the project's own page. It opens
+  the posting form filled in, titled "Edit project", with **Save changes**. The same checks apply as when
+  posting. Everyone who applied or was invited is told about the change. Once proposals have arrived,
+  the screening questions stay as they are, because those proposals answer them.
+- `PUT /projects/{id}`: owner only, and only while nobody has been hired. Posting and editing share
+  one set of checks (`project_fields` in `main.py`).
+- **Delete** on each open project in My projects, and **Delete project** on the project's own
+  page. A confirmation shows how many proposals and chats go with it.
+- `DELETE /projects/{id}` in `gigwise/backend/app/main.py`. Only the project's owner can delete it,
+  and only while nobody has been hired. A project with a contract keeps its history, because the
+  work, milestones and reviews belong to the freelancer too. Deleting removes the project's
+  proposals, offers, chats and saved entries. Everyone who applied or was invited gets a notification,
+  and applicants get back the Connects they spent.
+- Three tests in `gigwise/backend/tests/test_login.py`. Another user, the freelancer and a demo visitor
+  can't edit or delete someone's project. The owner can, with notifications and Connects refunds, and
+  the questions lock once someone has applied. A project with a hire can't be edited or deleted.
+- **Back out of this job** for freelancers on the contract page, after accepting an offer and before
+  delivering anything (no milestone submitted or approved). The contract is cancelled rather than
+  ended, so nobody is asked for a review. The project opens again so the client can hire someone else,
+  and the client is told. Once work has been delivered, **End contract** works as before.
+- `POST /contracts/{id}/back-out`: only the contract's freelancer, and only before anything is delivered.
+  It also sets the offer and proposal to withdrawn and takes the hire off the client's count. Two more tests
+  (`test_freelancer_can_back_out_before_delivering`, `test_no_backing_out_after_delivering_work`).
+  All 35 tests pass.
+
+**Changed**
+- `gigwise/frontend/index.html`: the buttons, the edit form, and the delete and back-out confirmations, plus the same rules for the offline demo.
+- `gigwise/backend/README.md`: the new endpoints, the private demo link and how to restore the demo,
+  and removed outdated notes ("Try the demo" button, "No login yet").
+
+**Note:** anyone with the demo link can now edit or delete the demo's sample projects, and reset is
+off on the live site. Restore the demo with `.venv/bin/python -m seed.seed` from `gigwise/backend`.
+
+v2.2.3, v2.2.4 and v2.3 were released together (PR #24), so all three tags point to the same commit.
+
+No database change is needed.
+
+---
+
+## v2.2.4 · 2026-11-28 · Launch prep: the demo becomes a private link
+
+**By:** aiteam27-maker with Claude Code
+**Why:** Gigwise is going live. The public should only see the real site, and the investor demo
+should still be available to the team.
+
+**Changed** (`gigwise/frontend/index.html`)
+- Removed the public "Try the demo" buttons from the home page and the login window.
+- The demo now opens only from a private link: **`https://gigwise-sg.onrender.com/app/?demo`**.
+  "Exit demo" in the demo bar leaves it. The sample data stays in the database.
+- The live site no longer falls back to the offline sample data (Pulse Fit and sample freelancers)
+  when the server is slow to answer. Before, it switched after 2.5 seconds, so a visitor on a slow
+  connection or during a server wake-up could end up in fake data saved only in their browser.
+  It now waits up to 75 seconds, shows "Starting Gigwise… this can take up to a minute", and if
+  the server still can't be reached it shows "Gigwise can't be reached right now" with **Try again**.
+  The offline demo still works when the page is opened outside the server (a local copy or a preview).
+
+---
+
+## v2.2.3 · 2026-11-28 · No demo leftovers for signed-in users
+
+**By:** aiteam27-maker with Claude Code
+**Why:** Signed-in users still saw parts of the investor demo, such as "Signed in as Pulse Fit".
+
+**Changed** (`gigwise/frontend/index.html`)
+- My projects now says "Signed in as" with your own client name. Pulse Fit only appears in the demo.
+- Freelancer profiles no longer add made-up reviews ("Startup founder", "Product lead") for
+  signed-in users. Only real reviews show. The demo keeps its sample reviews.
+- A client's rating and hire count now come only from real reviews and contracts. They no longer
+  mix in invented ratings.
+- Payment notes no longer say "this demo". They now say "Gigwise doesn't handle payments yet".
+- Phone header: the alerts, Client/Freelancer switch and Log out now fit on screen.
+
+The demo itself is unchanged and still available through **Try the demo**.
+
+---
+
 ## v2.2.2 · 2026-11-27 · Simpler footer
 
 **By:** aiteam27-maker with Claude Code

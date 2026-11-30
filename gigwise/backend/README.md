@@ -6,7 +6,7 @@ A Python API (FastAPI) that stores Gigwise data in Supabase (PostgreSQL) and run
 Browser (gigwise/frontend)  ->  this API (FastAPI)  ->  Supabase (database)
 ```
 
-The frontend (`gigwise/frontend/index.html`) uses this API when it's running (**live mode**: data saved in Supabase). If the API isn't running, the frontend falls back to its built-in offline demo, with data saved in the browser only.
+The frontend (`gigwise/frontend/index.html`) uses this API when it's running (**live mode**: data saved in Supabase). On the live site it never falls back to offline data; it waits for the server and offers **Try again**. Opened as a local copy without the API, it uses its built-in offline demo, with data saved in the browser only.
 
 ## What's here
 
@@ -49,7 +49,7 @@ Re-run it any time to reset the demo.
 ```
 
 Then open:
-- **http://localhost:8000**: the Gigwise app in live mode. The footer shows **● Live data**, and every action is saved in Supabase.
+- **http://localhost:8000**: the Gigwise app in live mode. Every action is saved in Supabase. Add `?demo` to the address for the demo.
 - **http://localhost:8000/docs**: see and try every API endpoint.
 - **http://localhost:8000/health**: whether the database is connected.
 
@@ -72,26 +72,28 @@ Full details and a "Try it out" button for each one: http://localhost:8000/docs
 | System | `GET /health` (also says whether AI is on), `GET /me` (who you are), `GET /auth/config` (public login settings), `GET /taxonomy` (the skill catalog) |
 | Profiles | `POST /clients`, `PUT /clients/me` (signed-in users' client profile) |
 | Freelancers | `GET /freelancers` (filters: q, category, max_rate, min_rating, available), `GET /freelancers/{id}`, `POST /freelancers` (create profile), `PUT /freelancers/{id}` (edit profile) |
-| Projects | `GET /projects` (filters), `GET /projects/{id}`, `POST /projects` (fixed or hourly; detects skills if blank; returns matches) |
+| Projects | `GET /projects` (filters), `GET /projects/{id}`, `POST /projects` (fixed or hourly; detects skills if blank; returns matches), `PUT /projects/{id}` (edit your own, before anyone is hired), `DELETE /projects/{id}` (your own, before anyone is hired; refunds applicants' Connects) |
 | Matching | `GET /projects/{id}/matches`, `GET /freelancers/{id}/matches` (reverse matching) |
 | Invites | `POST /projects/{id}/invites` |
 | Proposals | `GET /projects/{id}/proposals`, `POST /projects/{id}/proposals` (Connects, screening answers), `PATCH /proposals/{id}`, `POST /proposals/{id}/shortlist`, `/decline`, `/withdraw` |
 | Offers | `POST /proposals/{id}/offers` (milestones or hourly terms), `GET /offers`, `GET /offers/{id}`, `POST /offers/{id}/accept`, `/decline`, `/withdraw` |
-| Contracts | `GET /contracts`, `GET /contracts/{id}`, `POST /contracts/{id}/milestones/{n}/submit`, `/approve`, `/request-changes`, `POST /contracts/{id}/end` |
+| Contracts | `GET /contracts`, `GET /contracts/{id}`, `POST /contracts/{id}/milestones/{n}/submit`, `/approve`, `/request-changes`, `POST /contracts/{id}/end`, `POST /contracts/{id}/back-out` (freelancer, before delivering anything; reopens the project) |
 | Reviews | `POST /contracts/{id}/reviews` (both directions, after the contract ends; updates rating and Job Success) |
 | Saved | `GET/PUT/DELETE /freelancers/{id}/saved-jobs/{project_id}`, `GET /saved-freelancers`, `PUT/DELETE /saved-freelancers/{id}` |
 | Chat | `GET /threads`, `GET /threads/{id}/messages`, `POST /threads/{id}/messages`, `POST /threads/{id}/read` |
 | Notifications | `GET /notifications`, `POST /notifications/read` |
 | AI (optional) | `POST /ai/explain` (Claude-written match reasons for up to 8 freelancers), `POST /ai/draft-proposal` (cover letter draft) |
 
-**Coming next:** real login (Supabase Auth); live chat (Supabase Realtime).
+**Coming next:** live chat (Supabase Realtime).
 
 ## Login and the investor demo
 
 The database holds two separate worlds:
 
-- **Demo** (`world = 'demo'`): the sample marketplace. Anyone can use it without logging in, via
-  **Try the demo**. "You" are the demo client Pulse Fit, or any demo freelancer.
+- **Demo** (`world = 'demo'`): the sample marketplace for presentations. It opens without logging in
+  from a private link, `https://gigwise-sg.onrender.com/app/?demo` ("Exit demo" leaves it). "You" are
+  the demo client Pulse Fit, or any demo freelancer. Anyone with the link can change the demo, and
+  reset is off on the live site, so restore it with `.venv/bin/python -m seed.seed` (demo data only).
 - **Real** (`world = 'real'`): people who sign up. They log in with email and password or Google
   (Supabase Auth). Each login can have one client profile and one freelancer profile. They see the
   real world's people, projects and reviews, and only their own proposals, offers, contracts,
@@ -130,7 +132,7 @@ With `ANTHROPIC_API_KEY` set (in `.env` locally, and in Render's Environment for
 ## Notes
 
 - **Live mode details.** The app loads everything it may see with one call (`GET /state`), sends each action to its endpoint, then reloads, so the screen always shows what's saved. It also refreshes every 20 seconds to pick up changes from other browsers. Match scores are calculated in the browser with the same formula as `app/matching.py`; the tests check both give identical results.
-- **No login yet.** As a client you act as the demo client (Pulse Fit). Freelancer actions take a `freelancer_id`. Anyone who can reach the API can act as anyone, so run it locally only for now.
+- **Who can do what.** Requests without a login act in the demo only. Signed-in users act only as their own profiles (see "Login and the investor demo").
 - **Security.** Every table has Row Level Security on with no rules, so the public anon key can't read anything. Only this backend, using the secret key, can.
 - **Fairness.** The score never uses name, location or other personal attributes. A test checks this.
 - **No payments.** Milestone amounts track the work only.
