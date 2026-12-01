@@ -916,6 +916,13 @@ body.on-landing:not(.scrolled) #hdr{background:rgba(14,12,10,.72);backdrop-filte
 .ins-stat b{display:block;font-family:var(--serif);font-size:44px;font-weight:400;line-height:1}
 .ins-stat span{color:var(--mute);font-size:14px}
 @media (max-width:640px){.ins-grid{grid-template-columns:1fr}}
+/* ---- trust 2 ---- */
+.vcard{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:18px}
+.own{color:var(--mute);margin-top:2px}
+.dispute{border-color:var(--acc)!important;margin-top:16px}.dispute.resolved{border-color:var(--line)!important}
+.dispute .st{border-top:1px solid var(--line);padding:8px 0 0;margin-top:8px}.dispute .st span{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--mute)}.dispute .st p{margin:2px 0 0;white-space:pre-wrap}
+.tl-card{margin-top:24px}.tl{list-style:none;padding:0;margin:8px 0 0}.tl li{display:grid;grid-template-columns:130px 1fr;gap:12px;padding:7px 0;border-top:1px solid var(--line);font-size:14px}.tl li span{color:var(--mute);font-size:12.5px}
+@media print{#hdr,#ftr,.side,.noprint,.btn,.demo-bar{display:none!important}.prof{display:block!important}body{background:#fff}}
 </style>
 </head>
 <body>
@@ -1012,7 +1019,7 @@ function seed(){
   {cid:'c0',pid:'p0',fid:13,dir:'f2c',r:5,t:'Clear brief, quick feedback and a pleasure to work with.',ts:t-24*DAY}
   ],
   notes:[{id:'n1',to:'c',t:'Hannah W. submitted “First 4 workout guides” for your review',link:'#/contract/c1',ts:t-3*HR,read:false}],
-  saved:{talent:[],jobs:{}},ndas:[],th:{},log:[],ui:{role:null,fid:null}};
+  saved:{talent:[],jobs:{}},ndas:[],disputes:[],access:[],th:{},log:[],ui:{role:null,fid:null}};
  sysMsg('p0',13,'Contract ended. Both sides left feedback.',t-24*DAY);
  sysMsg('p8',10,'Pulse Fit hired Hannah W. Contract started.',t-10*DAY);
  ensureThread('p8',10).msgs.push({f:'c',t:'Welcome aboard, Hannah! Looking forward to the outline.',ts:t-10*DAY+HR},{f:'f',t:'Thanks! Outline and keyword plan coming this week.',ts:t-10*DAY+2*HR});
@@ -1022,7 +1029,7 @@ function seed(){
  Object.values(D.th).forEach(th=>{th.read.c=t;th.read.f=t});
 }
 const KEY='gigwise-demo-v2';let D;
-function load(){try{const s=localStorage.getItem(KEY);if(s){D=JSON.parse(s);if(D&&D.v===2){D.ndas=D.ndas||[];D.pr.forEach(p=>{if(!CATS.some(c=>c[0]===p.cat))p.cat=catOf(p.skills)});return}}}catch(e){}seed();save()}
+function load(){try{const s=localStorage.getItem(KEY);if(s){D=JSON.parse(s);if(D&&D.v===2){D.ndas=D.ndas||[];D.disputes=D.disputes||[];D.access=D.access||[];D.pr.forEach(p=>{if(!CATS.some(c=>c[0]===p.cat))p.cat=catOf(p.skills)});return}}}catch(e){}seed();save()}
 function save(){try{if(API.on)localStorage.setItem(uiKey(),JSON.stringify(D.ui));else localStorage.setItem(KEY,JSON.stringify(D))}catch(e){}}
 function resetDemo(ok){if(!ok){openSheet(sheetH('Reset demo data?','Projects, proposals, profiles and messages you created will be removed.')+`<div class="row end"><button class="btn plain" onclick="closeSheet()">Cancel</button><button class="btn danger" onclick="closeSheet();resetDemo(true)">Reset</button></div>`);return}if(API.on){API.auto={};API.took={};return act(()=>api('POST','/demo/reset'),()=>{S.open={};location.hash='#/';render();toast('Demo data reset in the database')})}seed();save();S.open={};location.hash='#/';render();toast('Demo data reset')}
 
@@ -1137,7 +1144,7 @@ const btxt=p=>p.type==='hourly'?`Hourly <b>$${p.rateMin}–$${p.rateMax}</b>/hr`
 const connCost=p=>p.budget<1000?2:p.budget<5000?4:6;
 // Badges are shown to help clients compare, but are NOT part of the match score.
 function badges(f){const b=[];if(f.jss)b.push(['jss',f.jss+'% Job Success']);if(f.jss>=90&&f.jobs>=40&&f.rating>=4.8)b.push(['','Top Rated Plus']);else if(f.jss>=90&&f.jobs>=15&&f.rating>=4.7)b.push(['','Top Rated']);else if(f.jobs<10&&(!f.rating||f.rating>=4.5))b.push(['rise','Rising Talent']);return b}
-const bdgs=(f,noJss)=>{const b=badges(f).filter(x=>!noJss||x[0]!=='jss');return b.length?`<span class="badges">${b.map(([c,t])=>`<span class="bdg ${c}">${t}</span>`).join('')}</span>`:''};
+const bdgs=(f,noJss)=>{const b=(f.verify==='verified'?[['ok','ID verified']]:[]).concat(badges(f).filter(x=>!noJss||x[0]!=='jss'));return b.length?`<span class="badges">${b.map(([c,t])=>`<span class="bdg ${c}">${t}</span>`).join('')}</span>`:''};
 function clientStats(p){if(p.owner!=='me')return{r:p.cr||null,n:p.cn||0};if(REAL()){const rs=D.reviews.filter(x=>x.dir==='f2c').map(x=>x.r);return{r:rs.length?Math.round(rs.reduce((a,b)=>a+b,0)/rs.length*10)/10:null,n:D.contracts.length}}const rs=D.reviews.filter(x=>x.dir==='f2c').map(x=>x.r),all=[4.8,5,4.9,5].concat(rs);return{r:Math.round(all.reduce((a,b)=>a+b,0)/all.length*10)/10,n:3+D.contracts.length}}
 const cname=p=>managedHidden(p)?'Gigwise (managed project)':p.client.replace(' (you)','');
 const managedHidden=p=>!!p.managed&&p.owner!=='me'&&!(D.ui.role==='freelancer'&&D.contracts.some(c=>c.pid===p.id&&c.fid===D.ui.fid));
@@ -1176,7 +1183,7 @@ function render(){
  if(changed&&r==='me'&&!(S.me&&S.me.isNew&&S.me.keep)){S.me=null}
  if(S.me)S.me.keep=false;
  let h;
- try{h=({'':vLanding,trust:vTrust,insights:vInsights,contracts:vContracts,contract:vContract,offer:vOffer,post:vPost,matches:vMatches,proposals:vProposals,client:vClient,talent:vTalent,profile:vProfile,projects:vBoard,project:vProject,dashboard:vDash,me:vMe,chat:vChat}[r]||vLanding)(id)}catch(e){console.error(e);h=`<div class="wrap page"><div class="card empty"><h3>Something went wrong</h3><p>${esc(e.message)}</p><button class="btn" onclick="go('#/')">Go home</button></div></div>`}
+ try{h=({'':vLanding,trust:vTrust,insights:vInsights,admin:vAdmin,contracts:vContracts,contract:vContract,offer:vOffer,post:vPost,matches:vMatches,proposals:vProposals,client:vClient,talent:vTalent,profile:vProfile,projects:vBoard,project:vProject,dashboard:vDash,me:vMe,chat:vChat}[r]||vLanding)(id)}catch(e){console.error(e);h=`<div class="wrap page"><div class="card empty"><h3>Something went wrong</h3><p>${esc(e.message)}</p><button class="btn" onclick="go('#/')">Go home</button></div></div>`}
  $('#app').innerHTML=h;document.body.classList.toggle('on-landing',r==='');hxScroll();hdr();ftr();
  if(changed)window.scrollTo({top:0,behavior:'instant'});
  S.lastRoute=rk;
@@ -1214,7 +1221,7 @@ function hdr(){
 function ftr(){
  const left=REAL()?`Signed in as ${esc(AUTH.session.user.email||'')} · <button class="link" onclick="logout()">Log out</button>`:'© 2026 Gigwise';
  const reset=!REAL()&&!(API.on&&!API.resetOk)?'<button class="link" onclick="resetDemo()">Reset demo data</button>':'';
- $('#ftr').innerHTML=`<div class="wrap row between"><span>${left}</span><span class="row"><a class="link" href="#/trust">How we protect you</a><a class="link" href="privacy.html">Privacy</a><a class="link" href="terms.html">Terms</a>${reset}</span></div>`}
+ $('#ftr').innerHTML=`<div class="wrap row between"><span>${left}</span><span class="row">${API.admin?'<a class="link" href="#/admin">Gigwise team</a>':''}<a class="link" href="#/trust">How we protect you</a><a class="link" href="privacy.html">Privacy</a><a class="link" href="terms.html">Terms</a>${reset}</span></div>`}
 function howScroll(){if(route().r!==''){go('#/');setTimeout(()=>$('#how')?.scrollIntoView(),60)}else $('#how')?.scrollIntoView()}
 
 /* ============ Claude-written reasons (live mode with an API key) ============ */
@@ -1612,7 +1619,7 @@ function sendInvite(pid,fid){
 function vClient(){
  const ps=myProjects();
  return `<div class="wrap page"><div class="ph"><div><h1>My projects</h1><p class="mute">Signed in as ${esc(REAL()?(API.me?.name||"you"):"Pulse Fit")} · client</p></div><button class="btn" onclick="startPost('')">Post a project</button></div>
- ${ps.length?`<div class="jlist">${ps.map(p=>{const {list}=rankFor(p),n=propsOf(p.id).length,inv=Object.values(D.th).filter(t=>t.pid===p.id&&t.invited).length,top=list[0];return `<div class="card"><div class="row between" style="align-items:flex-start"><div class="grow" style="min-width:240px"><div class="mute xs">Posted ${ago(p.ts)} · ${pstat(p)}</div><h3 style="font-size:18px;margin:2px 0 6px"><a href="#/matches/${p.id}" style="color:inherit">${esc(p.title)}</a></h3><div class="meta">${pmeta(p)}</div></div>
+ ${companyVerifyCard()}${ps.length?`<div class="jlist">${ps.map(p=>{const {list}=rankFor(p),n=propsOf(p.id).length,inv=Object.values(D.th).filter(t=>t.pid===p.id&&t.invited).length,top=list[0];return `<div class="card"><div class="row between" style="align-items:flex-start"><div class="grow" style="min-width:240px"><div class="mute xs">Posted ${ago(p.ts)} · ${pstat(p)}</div><h3 style="font-size:18px;margin:2px 0 6px"><a href="#/matches/${p.id}" style="color:inherit">${esc(p.title)}</a></h3><div class="meta">${pmeta(p)}</div></div>
  ${top?`<div class="row sm" style="gap:8px"><span class="mute">Top match</span>${av(top.f,28)}<b>${esc(top.f.name)}</b>${spill(top.total)}</div>`:''}</div>
  <div class="chips" style="margin:10px 0">${p.skills.map(s=>`<span class="chip">${esc(s)}</span>`).join('')}</div>
  <div class="row"><span class="mute sm grow">${list.length} ranked matches · ${inv} invited · ${n} proposal${n===1?'':'s'}</span>${contractOf(p.id)?`<button class="btn sm" onclick="go('#/contract/${contractOf(p.id).id}')">View contract</button>`:''}<button class="btn ghost sm" onclick="go('#/matches/${p.id}')">See matches</button><button class="btn ${contractOf(p.id)?'ghost':''} sm" onclick="go('#/proposals/${p.id}')">Compare proposals (${n})</button>${canDelete(p)?`<button class="link sm" onclick="editProject('${p.id}')">Edit</button><button class="link sm pc-no" onclick="deleteProject('${p.id}')">Delete</button>`:''}</div></div>`}).join('')}</div>`
@@ -1694,7 +1701,7 @@ function vProfile(id){
  const f=fl(id);if(!f)return notFound('Freelancer not found');
  const privNote=f.private&&D.ui.role==='client'?`<p class="mute xs" style="margin:8px 0 0">${esc(f.name.split(' ')[0])} keeps their surname and location private until they apply to one of your projects.</p>`:'';
  const isC=D.ui.role==='client',mine=myProjects().filter(p=>p.status==='open'),own=D.ui.role==='freelancer'&&D.ui.fid===f.id;
- const real=D.reviews.filter(r=>r.fid===f.id&&r.dir==='c2f').sort((a,b)=>b.ts-a.ts).map(r=>({t:r.t,r:r.r,by:`${cname(pj(r.pid))} · ${pj(r.pid).title}`}));
+ const real=D.reviews.filter(r=>r.fid===f.id&&r.dir==='c2f'&&!isSealed(r)).sort((a,b)=>b.ts-a.ts).map(r=>({t:r.t,r:r.r,by:`${cname(pj(r.pid))} · ${pj(r.pid).title}`}));
  const revs=real.concat(f.rating&&!REAL()?REV.slice(0,Math.min(3,1+f.id%3)).map((t,i)=>({t,r:i===2&&f.rating<4.9?4:5,by:['Startup founder','Small business owner','Product lead'][i]})):[]);
  return `<div class="wrap page"><button class="link sm" onclick="history.back()">← Back</button>
  <div class="prof" style="margin-top:12px"><div>
@@ -1746,7 +1753,7 @@ function vProject(pid){
  <div class="card"><div class="mute xs">Posted ${ago(p.ts)} · ${esc(cname(p))}${p.managed?'<span class="nda-tag">Managed by Gigwise</span>':''}</div><div class="row between" style="flex-wrap:nowrap;align-items:flex-start"><h1 style="margin:4px 0 10px">${esc(p.title)}</h1>${me?heart('job',p.id):''}</div>
  <div class="meta" style="margin-bottom:14px">${pmeta(p)}<span>Proposals <b>${propsOf(p.id).length+(p.extra||0)}</b></span></div>
  <p style="white-space:pre-wrap">${esc(p.desc)}</p>${ndaBox(p,me)}<div class="lbl" style="margin-top:14px">Skills required</div><div class="chips">${p.skills.map(s=>`<span class="chip">${esc(s)}</span>`).join('')}</div>${(p.questions||[]).length?`<div class="lbl" style="margin-top:16px">Screening questions</div><ol class="sm mute" style="margin:0;padding-left:20px">${p.questions.map(q=>`<li>${esc(q)}</li>`).join('')}</ol>`:''}</div>
- ${managedHidden(p)?`<div class="card" style="margin-top:16px"><h3>About the client</h3><p class="mute sm" style="margin:0">Gigwise manages this project for its client. You'll see who they are once you're hired.</p></div>`:''}<div class="card" style="margin-top:16px;${managedHidden(p)?'display:none':''}"><h3>About the client</h3><div class="meta"><span><b>${esc(cname(p))}</b></span>${clientStats(p).r?`<span><span class="star">★</span> <b>${clientStats(p).r.toFixed(1)}</b></span>`:''}<span>${clientStats(p).n} hires</span><span>${D.pr.filter(x=>x.client===p.client).length} projects posted</span></div></div></div>
+ ${managedHidden(p)?`<div class="card" style="margin-top:16px"><h3>About the client</h3><p class="mute sm" style="margin:0">Gigwise manages this project for its client. You'll see who they are once you're hired.</p></div>`:''}<div class="card" style="margin-top:16px;${managedHidden(p)?'display:none':''}"><h3>About the client${p.cVerified?'<span class="nda-tag">Verified company</span>':''}</h3>${clientRecCard(p)}<div class="meta"><span><b>${esc(cname(p))}</b></span>${clientStats(p).r?`<span><span class="star">★</span> <b>${clientStats(p).r.toFixed(1)}</b></span>`:''}<span>${clientStats(p).n} hires</span><span>${D.pr.filter(x=>x.client===p.client).length} projects posted</span></div></div></div>
  <aside class="side">
  ${me?`<div class="card"><div class="row" style="gap:12px">${ring(m.total)}<div><div class="tierlbl ${tier(m.total)[1]}">${tier(m.total)[0]}</div><b>Your match score</b></div></div>
  <p class="sm" style="margin:12px 0 10px"><b>Why you fit:</b> ${reasonHtml(m,true)}</p><div class="chips" style="margin-bottom:12px">${skillChips(m)}</div>
@@ -2005,19 +2012,21 @@ function vContracts(){
 const revHtml=r=>`<div class="star" style="margin:4px 0">${'★'.repeat(r.r)}<span style="color:var(--star-off)">${'★'.repeat(5-r.r)}</span></div><p class="sm" style="margin:0">${esc(r.t)}</p>`;
 function msRow(c,x,i,isC){
  const lbl={approved:'Approved',submitted:'Submitted for review',active:'In progress',pending:'Not started'}[x.st],cls={approved:'approved',submitted:'shortlisted',active:'active',pending:'withdrawn'}[x.st];
- return `<div class="ms ${x.st}"><span class="ms-n">${x.st==='approved'?'✓':i+1}</span><div><b>${esc(x.t)}</b><div class="xs mute">${money(x.amt)} · due ${fdate(x.due)} · <span class="pill st-${cls}">${lbl}</span></div>
+ return `<div class="ms ${x.st}"><span class="ms-n">${x.st==='approved'?'✓':i+1}</span><div><b>${esc(x.t)}</b><div class="xs mute">${money(x.amt)} · due ${fdate(x.due)} · <span class="pill st-${cls}">${lbl}</span>${x.auto?' · approved automatically':''}</div><div class="own xs">${x.st==='approved'?'Owned by the client':isC?'Becomes yours when you approve it':'Stays yours until the client approves it'}</div>
  ${x.st==='submitted'&&x.subTs&&c.status==='active'?`<div class="xs mute" style="margin-top:4px">${isC?'Please review by':'Approves automatically on'} <b>${fdate(new Date(x.subTs+AUTO_DAYS*DAY).toISOString().slice(0,10))}</b>${isC?'. After that it is approved automatically.':' if the client hasn\'t responded.'}</div>`:''}
  ${x.changes&&x.st==='active'?`<div class="qa" style="margin-top:8px"><b>Changes requested</b>${esc(x.changes)}</div>`:''}
  ${x.note&&x.st!=='pending'&&x.st!=='active'?`<div class="qa" style="margin-top:8px"><b>${x.st==='approved'?'Delivered':'Submitted work'}</b>${esc(x.note)}${x.link?`<div><a href="${safeUrl(x.link)}" target="_blank" rel="noopener noreferrer">${esc(x.link)}</a></div>`:''}</div>`:''}</div>
  <div>${c.status==='active'?(isC&&x.st==='submitted'?`<div class="row" style="flex-wrap:nowrap;gap:6px"><button class="btn plain sm" onclick="changesSheet('${c.id}',${i})">Request changes</button><button class="btn sm" onclick="approveMs('${c.id}',${i})">Approve</button></div>`:!isC&&x.st==='active'?`<button class="btn sm" onclick="submitSheet('${c.id}',${i})">Submit work</button>`:''):''}</div></div>`;
 }
 /* ============ trust: standard terms, freelancer protections, privacy, managed projects ============ */
-const TERMS_V='gigwise-terms-1',AUTO_DAYS=7,KILL_SHARE=0.25;
+const TERMS_V='gigwise-terms-2',AUTO_DAYS=7,KILL_SHARE=0.25;
 function termsText(){
  return `<div class="nda-doc"><b>Gigwise standard terms</b>
  <p>Every contract on Gigwise uses these terms. The freelancer accepts them with the offer, and the client sends offers under them.</p>
  <ol><li><b>Confidentiality.</b> The freelancer keeps the client's code, systems, data and plans confidential and uses them only for this work, during the contract and for 3 years after.</li>
- <li><b>Ownership.</b> The work in each milestone, including code and designs, belongs to the client once that milestone is approved. The freelancer can show it in a portfolio only with the client's permission.</li>
+ <li><b>Ownership.</b> The work in each milestone, including code and designs, stays the freelancer's until the client approves it, then belongs to the client (once Gigwise handles payments: approved and paid). The freelancer can show it in a portfolio only with the client's permission.</li>
+ <li><b>Access to client systems.</b> Anything the client shares (code, servers, documents) is listed on the contract, used only for this work, and removed when the contract ends.</li>
+ <li><b>Disputes.</b> Either side can raise an issue. Both give their side, and Gigwise decides. Automatic approval pauses meanwhile.</li>
  <li><b>Reviews on time.</b> The client reviews submitted work within ${AUTO_DAYS} days. If they don't respond, it is approved automatically.</li>
  <li><b>Ending early.</b> If the client ends the contract, the freelancer is owed all submitted work in full plus ${KILL_SHARE*100}% of the milestone in progress (the kill fee). If the freelancer backs out before delivering anything, neither side owes the other.</li>
  <li><b>Payments.</b> Gigwise doesn't handle payments yet, so the client pays the freelancer directly. Gigwise keeps a record of these terms, every approval and any kill fee.</li></ol>
@@ -2032,7 +2041,7 @@ function termsCard(c,isC,f){
 /* offline demo: same 7-day rule the server applies */
 function autoApproveOffline(){
  if(API.on)return;let n=0;
- D.contracts.filter(c=>c.status==='active').forEach(c=>c.ms.forEach((x,i)=>{if(x.st==='submitted'&&x.subTs&&NOW()-x.subTs>AUTO_DAYS*DAY){x.st='approved';const nx=c.ms.find(y=>y.st==='pending');if(nx)nx.st='active';sysMsg(c.pid,c.fid,`“${x.t}” was approved automatically after ${AUTO_DAYS} days without a response`);notify(c.fid,`“${x.t}” was approved automatically after ${AUTO_DAYS} days without a response`,'#/contract/'+c.id);n++}}));
+ D.contracts.filter(c=>c.status==='active'&&!openDisputeOf(c.id)).forEach(c=>c.ms.forEach((x,i)=>{if(x.st==='submitted'&&x.subTs&&NOW()-x.subTs>AUTO_DAYS*DAY){x.st='approved';x.auto=true;const nx=c.ms.find(y=>y.st==='pending');if(nx)nx.st='active';sysMsg(c.pid,c.fid,`“${x.t}” was approved automatically after ${AUTO_DAYS} days without a response`);notify(c.fid,`“${x.t}” was approved automatically after ${AUTO_DAYS} days without a response`,'#/contract/'+c.id);n++}}));
  if(n)save();
 }
 /* ============ moat 1: verified work history ============
@@ -2097,6 +2106,108 @@ function vInsights(){
  :`<p class="mute">Not enough outcomes yet to suggest new weights${r&&r.min_hires?` (needs ${r.min_hires} hires and ${r.min_candidates} candidates)`:''}. Until then the current weights stay: ${Object.keys(W0).map(k=>`${WL[k]} ${Math.round(W0[k]*100)}%`).join(', ')}.</p>`}
  </div>`;
 }
+/* ============ trust 2: verification, disputes, Code Vault, blind reviews, company trust score ============ */
+const SEAL_DAYS=14,REPLACE_DAYS=14;
+const isSealed=r=>!!r&&(r.sealed||(!API.on&&D.reviews.filter(x=>x.cid===r.cid).length<2&&NOW()-r.ts<SEAL_DAYS*DAY));
+const openDisputeOf=cid=>(D.disputes||[]).find(d=>d.cid===cid&&d.status==='open');
+const canReplace=c=>c.status==='active'&&!c.ms.some(x=>x.st==='approved')&&NOW()-c.ts<REPLACE_DAYS*DAY;
+function companyVerifyCard(){
+ if(!REAL()||!API.me)return'';const st=API.me.verify_status||'none';
+ if(st==='verified')return `<div class="banner"><span><b>Verified company.</b> Freelancers see the Verified badge on your projects.</span></div>`;
+ if(st==='pending')return `<div class="banner"><span><b>Verification under review.</b> Gigwise is checking GSTIN ${esc(API.me.gstin||'')}. You'll get a notification.</span></div>`;
+ return `<div class="card vcard"><div><b>Verify your company</b><p class="mute sm" style="margin:2px 0 0">Freelancers trust verified companies more. Enter your GSTIN and Gigwise will check it.${st==='rejected'?' Your last request wasn\'t approved; check the number and try again.':''}</p></div><div class="row" style="flex-wrap:nowrap"><input id="gstin" maxlength="15" placeholder="15-character GSTIN" style="max-width:220px;text-transform:uppercase" aria-label="GSTIN"><button class="btn sm" onclick="submitGstin()">Verify</button></div></div>`;
+}
+function submitGstin(){const g=($('#gstin')?.value||'').trim().toUpperCase();if(g.length!==15)return toast('A GSTIN has 15 characters');act(()=>api('POST','/clients/me/verify',{gstin:g}),()=>{toast('Sent for verification');soft()})}
+function freelancerVerifyCard(f){
+ if(!REAL()||!f||f.verify==='verified')return'';
+ if(f.verify==='pending')return `<div class="banner"><span><b>ID check requested.</b> Gigwise will contact you for a short video call to check your ID.</span></div>`;
+ return `<div class="card vcard"><div><b>Get ID-verified</b><p class="mute sm" style="margin:2px 0 0">Clients trust verified freelancers more. Gigwise checks your ID on a short video call, then you get the ID verified badge.</p></div><button class="btn sm" onclick="act(()=>api('POST','/freelancers/${f._id}/verify'),()=>{toast('ID check requested');soft()})">Request an ID check</button></div>`;
+}
+/* a company's public record (server: app/record.py client_record) */
+function clientRec(p){
+ if(p.cRecord)return p.cRecord;if(API.on)return null;
+ const cs=D.contracts.filter(c=>pj(c.pid)?.client===p.client),ids=new Set(cs.map(c=>c.id));
+ const ok=cs.flatMap(c=>c.ms.filter(x=>x.st==='approved')),rated=D.reviews.filter(r=>ids.has(r.cid)&&r.dir==='f2c'&&!r.sealed).map(r=>r.r);
+ const early=cs.filter(c=>c.killFee);
+ return {hires:cs.length,completed:cs.filter(c=>c.status==='ended'&&!c.killFee).length,approved_on_time:ok.length?Math.round(100*ok.filter(x=>!x.auto).length/ok.length):null,approvals:ok.length,ended_early:early.length,rating:rated.length?Math.round(rated.reduce((a,b)=>a+b,0)/rated.length*10)/10:null,reviews:rated.length};
+}
+function clientRecCard(p){
+ const r=clientRec(p);if(!r||!r.hires)return'';
+ const row=(k,v)=>`<div class="kv"><span class="mute">${k}</span><b>${v}</b></div>`;
+ return `<div style="margin:8px 0 10px">${row('Hires on Gigwise',r.hires)}${row('Approves work on time',r.approved_on_time!=null?r.approved_on_time+'%':'<span class="mute">not enough yet</span>')}${row('Contracts ended early',r.ended_early)}${r.rating?row('Rating from freelancers',`★ ${r.rating} <span class="mute">(${r.reviews})</span>`):''}<p class="mute xs" style="margin:6px 0 0">Counted from contracts on Gigwise.</p></div>`;
+}
+/* disputes and replacements */
+function disputeSheet(cid,kind){
+ const c=D.contracts.find(x=>x.id===cid),sub=c.ms.findIndex(x=>x.st==='submitted');
+ openSheet(sheetH(kind==='replacement'?'Ask for a replacement':'Raise an issue',esc(pj(c.pid).title))+`<p class="mute sm">${kind==='replacement'?'Tell Gigwise what went wrong. If we agree, the contract is cancelled, your project opens again, and you can hire from your shortlist.':'Explain the problem. The other side adds theirs, and Gigwise decides. Automatic approval pauses until then.'}</p>
+ <label>What happened?<textarea id="dp_reason" rows="4" autofocus></textarea></label>
+ <div class="row end"><button class="btn plain" onclick="closeSheet()">Cancel</button><button class="btn" onclick="raiseDispute('${cid}','${kind}',${sub>=0?(c.ms[sub].pos||sub+1):'null'})">Send to Gigwise</button></div>`);
+}
+function raiseDispute(cid,kind,ms){
+ const reason=$('#dp_reason').value.trim();if(reason.length<10)return toast('Describe what happened in a sentence or two');
+ const c=D.contracts.find(x=>x.id===cid),f=fl(c.fid),isC=D.ui.role==='client',role=isC?'client':'freelancer';
+ if(API.on)return act(()=>api('POST',`/contracts/${cid}/disputes`,{role,freelancer_id:isC?null:f._id,kind,milestone:ms,reason}),()=>{closeSheet();toast('Sent to Gigwise');soft()});
+ D.disputes.push({id:'d'+(++D.seq),cid,kind,ms,by:role,reason,st:[{by:role,t:reason,ts:NOW()}],status:'open',resolution:'',ts:NOW()});
+ sysMsg(c.pid,c.fid,`${isC?cname(pj(c.pid)):f.name} ${kind==='replacement'?'asked Gigwise for a replacement freelancer':'raised an issue'}. Gigwise will review it; automatic approval is paused.`);
+ save();closeSheet();toast('Sent to Gigwise');soft();
+}
+function addStatement(did){
+ const el=$('#st_'+did),t=(el?.value||'').trim();if(t.length<2)return toast('Write your side first');
+ const d=D.disputes.find(x=>x.id===did),c=D.contracts.find(x=>x.id===d.cid),isC=D.ui.role==='client',role=isC?'client':'freelancer';
+ if(API.on)return act(()=>api('POST',`/disputes/${did}/statements`,{role,freelancer_id:isC?null:fl(c.fid)._id,text:t}),()=>{toast('Added');soft()});
+ d.st.push({by:role,t,ts:NOW()});save();toast('Added');soft();
+}
+function disputeBox(c,isC){
+ const ds=(D.disputes||[]).filter(d=>d.cid===c.id);if(!ds.length)return'';
+ const who=b=>b==='gigwise'?'Gigwise':b==='client'?(isC?'You':cname(pj(c.pid))):(isC?fl(c.fid).name:'You');
+ return ds.map(d=>`<div class="card dispute ${d.status}"><div class="row between"><b>${d.kind==='replacement'?'Replacement request':'Issue'} · ${d.status==='open'?'Gigwise is reviewing':'Decided'}</b><span class="mute xs">${fts(d.ts)}</span></div>
+ ${d.st.map(x=>`<div class="st"><span>${esc(who(x.by))}</span><p>${esc(x.t)}</p></div>`).join('')}
+ ${d.status==='open'?`<div class="row" style="flex-wrap:nowrap;margin-top:8px"><input id="st_${d.id}" placeholder="Add your side or more detail"><button class="btn sm" onclick="addStatement('${d.id}')">Add</button></div><p class="mute xs" style="margin:6px 0 0">Automatic approval is paused until Gigwise decides.</p>`:''}</div>`).join('');
+}
+/* Code Vault */
+function vaultCard(c,isC){
+ const xs=(D.access||[]).filter(a=>a.cid===c.id),live=xs.filter(a=>!a.rev);
+ if(!isC&&!xs.length)return'';
+ return `<div class="card"><h3>Code Vault</h3><p class="mute sm" style="margin:0 0 6px">${isC?'Everything you share with the freelancer, and when.':'What the client has shared with you for this work.'}</p>
+ ${xs.map(a=>`<div class="kv"><span>${a.url?`<a href="${safeUrl(a.url)}" target="_blank" rel="noopener noreferrer">${esc(a.label)}</a>`:esc(a.label)}<br><span class="mute xs">Shared ${fts(a.ts)}${a.rev?' · revoked '+fts(a.rev):''}</span></span>${isC&&!a.rev?`<button class="link sm" onclick="revokeAccess('${c.id}','${a.id}')">Revoke</button>`:a.rev?'<span class="mute xs">Revoked</span>':''}</div>`).join('')||'<p class="mute xs" style="margin:0">Nothing shared yet.</p>'}
+ ${isC&&c.status==='ended'&&live.length?`<p class="sm" style="color:var(--acc);margin:8px 0 0">The contract has ended. Revoke access that's still shared.</p>`:''}
+ ${isC&&c.status==='active'?`<div class="row" style="flex-wrap:nowrap;gap:6px;margin-top:8px"><input id="va_label" placeholder="What, e.g. GitHub repo" style="min-width:0"><input id="va_url" placeholder="Link (optional)" style="min-width:0"></div><button class="btn plain sm" style="margin-top:6px" onclick="grantAccess('${c.id}')">Record access</button>`:''}</div>`;
+}
+function grantAccess(cid){
+ const label=$('#va_label').value.trim(),url=$('#va_url').value.trim();if(label.length<2)return toast('Say what you shared');
+ if(API.on)return act(()=>api('POST',`/contracts/${cid}/access`,{label,url}),()=>{toast('Recorded in the Code Vault');soft()});
+ const c=D.contracts.find(x=>x.id===cid);D.access.push({id:'a'+(++D.seq),cid,label,url,ts:NOW(),rev:null});sysMsg(c.pid,c.fid,`Access shared: ${label}`);save();toast('Recorded in the Code Vault');soft();
+}
+function revokeAccess(cid,aid){
+ if(API.on)return act(()=>api('POST',`/contracts/${cid}/access/${aid}/revoke`),()=>{toast('Access revoked');soft()});
+ const a=D.access.find(x=>x.id===aid),c=D.contracts.find(x=>x.id===cid);a.rev=NOW();sysMsg(c.pid,c.fid,`Access revoked: ${a.label}`);save();toast('Access revoked');soft();
+}
+/* the contract's full history, printable */
+function timelineCard(c,p,f){
+ const ev=[[c.ts,'Contract started']];
+ if(c.terms)ev.push([c.termsTs||c.ts,`Gigwise standard terms (${c.terms}) accepted`]);
+ const nda=ndaOf(p.id,f.id);if(nda)ev.push([nda.ts,`NDA signed by ${nda.name}`]);
+ (D.th[tkey(p.id,f.id)]?.msgs||[]).filter(m=>m.f==='s'&&m.ts>=c.ts-60000).forEach(m=>ev.push([m.ts,m.t]));
+ (D.disputes||[]).filter(d=>d.cid===c.id&&d.status==='resolved').forEach(d=>ev.push([d.rts||d.ts,'Gigwise decided: '+d.resolution]));
+ if(c.endTs&&c.killFee)ev.push([c.endTs,`Kill fee recorded: ${money(c.killFee)}`]);
+ const seen=new Set(),rows=ev.filter(e=>e[0]).sort((a,b)=>a[0]-b[0]).filter(e=>{const k=e[1];if(seen.has(k))return false;seen.add(k);return true});
+ return `<div class="card tl-card"><div class="row between"><h3 style="margin:0">Timeline</h3><button class="link sm noprint" onclick="window.print()">Print or save as PDF</button></div>
+ <ol class="tl">${rows.map(([ts,tx])=>`<li><span>${new Date(ts).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</span>${esc(tx)}</li>`).join('')}</ol></div>`;
+}
+/* the Gigwise team's console (ADMIN_EMAILS on the server) */
+function vAdmin(){
+ if(!API.admin)return notFound('This page is for the Gigwise team');
+ if(!S.queue){api('GET','/admin/queue').then(q=>{S.queue=q;soft()}).catch(e=>toast(e.message));return `<div class="wrap page"><div class="card empty"><h3>Loading…</h3></div></div>`}
+ const q=S.queue,dec=(kind,id,d)=>`act(()=>api('POST','/admin/${kind}/${id}/verification',{decision:'${d}'}),()=>{S.queue=null;toast('Saved');soft()})`;
+ return `<div class="wrap page"><div class="ph"><div><h1>Gigwise team</h1><p class="mute">Verification requests and open issues. Only team emails see this page.</p></div><button class="btn plain sm" onclick="S.queue=null;soft()">Refresh</button></div>
+ <h2>Companies to verify (${q.clients.length})</h2>${q.clients.map(c=>`<div class="kv"><span><b>${esc(c.name)}</b><br><span class="mute xs">GSTIN ${esc(c.gstin||'')}. Check it on the GST portal and that it belongs to this company.</span></span><span class="row" style="flex-wrap:nowrap"><button class="btn sm" onclick="${dec('clients',c.id,'verified')}">Verify</button><button class="btn danger sm" onclick="${dec('clients',c.id,'rejected')}">Reject</button></span></div>`).join('')||'<p class="mute">None waiting.</p>'}
+ <h2 style="margin-top:28px">Freelancers to ID-check (${q.freelancers.length})</h2>${q.freelancers.map(f=>`<div class="kv"><span><b>${esc(f.name)}</b> · ${esc(f.title)}<br><span class="mute xs">Arrange a short video call and check a government ID matches.</span></span><span class="row" style="flex-wrap:nowrap"><button class="btn sm" onclick="${dec('freelancers',f.id,'verified')}">Verify</button><button class="btn danger sm" onclick="${dec('freelancers',f.id,'rejected')}">Reject</button></span></div>`).join('')||'<p class="mute">None waiting.</p>'}
+ <h2 style="margin-top:28px">Open issues (${q.disputes.length})</h2>${q.disputes.map(d=>`<div class="card dispute open" style="margin-bottom:12px"><b>${d.kind==='replacement'?'Replacement request':'Issue'} · ${esc(d.project_title||'')}</b><div class="mute xs">${esc(d.client_name||'')} and ${esc(d.freelancer_name||'')} · raised by the ${d.raised_by}</div>
+  ${(d.statements||[]).map(x=>`<div class="st"><span>${esc(x.by)}</span><p>${esc(x.text)}</p></div>`).join('')}
+  <label style="margin-top:8px">Decision<textarea id="rs_${d.id}" rows="2" placeholder="What Gigwise decided and why"></textarea></label>
+  <div class="row"><select id="ra_${d.id}" style="width:auto"><option value="none">Just record the decision</option><option value="approve_milestone">Approve the submitted work</option><option value="cancel_contract">Cancel the contract (replacement)</option></select><button class="btn sm" onclick="resolveDispute('${d.id}')">Decide</button></div></div>`).join('')||'<p class="mute">No open issues.</p>'}</div>`;
+}
+function resolveDispute(id){const r=$('#rs_'+id).value.trim(),a=$('#ra_'+id).value;if(r.length<5)return toast('Write the decision');act(()=>api('POST',`/admin/disputes/${id}/resolve`,{resolution:r,action:a}),()=>{S.queue=null;toast('Decided');soft()})}
 function vTrust(){
  const col=(h,items)=>`<div class="tr-col"><h2>${h}</h2>${items.map(([b,s])=>`<div class="tr-item"><b>${b}</b><p>${s}</p></div>`).join('')}</div>`;
  return `<div class="wrap page"><div class="ph"><div><h1>How Gigwise protects you</h1><p class="mute">Built into every project and contract, for both sides.</p></div></div>
@@ -2104,11 +2215,17 @@ function vTrust(){
   ['NDA before your details','Mark a project confidential and freelancers must e-sign an NDA in Gigwise before they can read your private details or apply. The server never sends those details to anyone else.'],
   ['See exactly who signed','Every signature records the name, the NDA version and the time, and you are notified each time.'],
   ['Hire through Gigwise','Freelancers see Gigwise instead of your company name until you hire someone.'],
-  ['You own the work','Under the standard terms, the code and designs in each milestone belong to you once you approve it.']])}
+  ['You own the work','Under the standard terms, the code and designs in each milestone belong to you once you approve it.'],
+  ['Code Vault','Every repo, server or document you share is listed on the contract with when it was given. When the contract ends, Gigwise reminds you to revoke anything still shared.'],
+  ['Verified freelancers','Freelancers can verify their ID with Gigwise and show an ID verified badge.'],
+  ['A replacement if it goes wrong','In the first '+REPLACE_DAYS+' days, before any work is approved, ask Gigwise for a replacement and your project opens again.']])}
  ${col('For freelancers',[
   ['Fair standard terms','Every contract uses the same Gigwise terms, which you can read before accepting any offer.'],
   ['Your work gets approved','If a client goes quiet, submitted work is approved automatically after '+AUTO_DAYS+' days.'],
   ['A kill fee if a client ends early','You are owed all submitted work plus '+(KILL_SHARE*100)+'% of the milestone in progress, recorded on the contract.'],
+  ['Verified companies','Companies verify their GSTIN with Gigwise, and every company has a public record: hires, on-time approvals, contracts ended early and its rating from freelancers.'],
+  ['A fair referee','If something goes wrong, raise an issue. Both sides give their side and Gigwise decides.'],
+  ['Honest reviews','Neither side sees the other\'s review until both are written, so nobody can retaliate.'],
   ['Your privacy','Clients see only your first name and initial, and not your location, until you apply to one of their projects.'],
   ['Changing your mind','Back out of a job before delivering anything, and get your Connects back if a client deletes a project you applied to.']])}</div>
  <p class="mute xs" style="margin-top:24px">Gigwise doesn't handle payments yet, so kill fees and milestone payments are settled directly between client and freelancer. The NDA and terms are drafts that Gigwise will have reviewed by a lawyer.</p></div>`;
@@ -2124,16 +2241,20 @@ function vContract(id){
  <div class="card"><div class="row between"><span class="pill st-${c.status}">${c.status==='active'?'Active contract':'Ended'}</span><span class="mute xs">Started ${fts(c.ts)}${c.endTs?' · ended '+fts(c.endTs):''}</span></div>
  <h1 style="margin:10px 0 6px">${esc(p.title)}</h1>
  <div class="row sm" style="gap:8px">${av(f,28)}<b>${esc(f.name)}</b><span class="mute">for</span><b>${esc(cname(p))}</b><span class="mute">·</span><span>${termsTxt(c)}</span></div></div>
+ ${disputeBox(c,isC)}
  ${c.type==='fixed'?`<h2 style="margin:24px 0 12px">Milestones</h2><div class="card" style="padding:6px 20px">${c.ms.map((x,i)=>msRow(c,x,i,isC)).join('')}</div>`:`<div class="card" style="margin-top:16px"><h3>Hourly contract</h3><p class="mute sm" style="margin:0">$${c.rate}/hr, up to ${c.limit} hours a week. Gigwise doesn't track time or handle payments yet, so agree on progress in chat.</p></div>`}
  ${allDone&&c.status==='active'&&isC?`<div class="banner" style="margin-top:16px"><span>All milestones approved. <button class="link" onclick="endContract('${c.id}')">End the contract and leave feedback</button></span></div>`:''}
  ${c.status==='ended'?`<h2 style="margin:24px 0 12px">Feedback</h2><div class="card">
  <div class="rev"><b>Your feedback for ${esc(other)}</b>${myRev?revHtml(myRev):`<p class="mute sm" style="margin:4px 0 8px">You haven't left feedback yet.</p><button class="btn sm" onclick="reviewSheet('${c.id}')">Leave feedback</button>`}</div>
- <div class="rev"><b>${esc(other)}'s feedback for you</b>${theirRev?revHtml(theirRev):'<p class="mute sm" style="margin:4px 0 0">Not left yet.</p>'}</div></div>`:''}
+ <div class="rev"><b>${esc(other)}'s feedback for you</b>${theirRev&&!(isSealed(theirRev)&&!myRev)?revHtml(theirRev):`<p class="mute sm" style="margin:4px 0 0">${theirRev||!myRev?'Hidden until you leave yours, or for '+SEAL_DAYS+' days. Neither of you sees the other\'s feedback first.':'Not left yet.'}</p>`}</div></div>`:''}
+ ${timelineCard(c,p,f)}
  </div><aside class="side"><div class="card"><h3>Actions</h3><div class="plist">
  <button class="btn ghost" onclick="go('#/chat/${tkey(p.id,f.id)}')">Message ${esc(isC?f.name.split(' ')[0]:cname(p))}</button>
  <button class="btn plain" onclick="go('#/project/${p.id}')">View project</button>
  ${isC?`<button class="btn plain" onclick="go('#/profile/${f.id}')">View ${esc(f.name.split(' ')[0])}'s profile</button>`:''}
  ${c.status==='active'?(!isC&&canBackOut(c)?`<button class="btn danger" onclick="backOut('${c.id}')">Back out of this job</button><p class="mute xs" style="margin:2px 0 0">You haven't delivered anything yet, so you can still step away.</p>`:`<button class="btn danger" onclick="endContract('${c.id}')">End contract</button>`):''}</div></div>
+ ${c.status==='active'&&!openDisputeOf(c.id)?`<div class="card"><h3>Something wrong?</h3><p class="mute sm" style="margin:0 0 8px">Gigwise reviews it fairly. Automatic approval pauses meanwhile.</p><div class="plist"><button class="btn plain" onclick="disputeSheet('${c.id}','dispute')">Raise an issue</button>${isC&&canReplace(c)?`<button class="btn plain" onclick="disputeSheet('${c.id}','replacement')">Ask for a replacement</button>`:''}</div></div>`:''}
+ ${vaultCard(c,isC)}
  ${termsCard(c,isC,f)}
  ${c.type==='fixed'?`<div class="card"><div class="kv"><span class="mute">Total</span><b>${money(msTotal(c))}</b></div><div class="kv"><span class="mute">Approved</span><b>${money(c.ms.filter(x=>x.st==='approved').reduce((a,x)=>a+x.amt,0))}</b></div><div class="kv"><span class="mute">Remaining</span><b>${money(c.ms.filter(x=>x.st!=='approved').reduce((a,x)=>a+x.amt,0))}</b></div><p class="mute xs" style="margin:8px 0 0">Amounts are for tracking only. Gigwise doesn't handle payments yet.</p></div>`:''}
  </aside></div></div>`;
@@ -2195,7 +2316,7 @@ function vDash(){
  const recs=ranked.filter(m=>!propOf(m.p.id,f.id)&&!invs.some(t=>t.pid===m.p.id)).slice(0,5);
  return `<div class="wrap page"><div class="ph"><div><h1>Welcome back, ${esc(f.name.split(' ')[0])}</h1><p class="mute">Projects ranked by how well they fit your profile.</p></div><button class="btn ghost" onclick="go('#/projects')">Browse all projects</button></div>
  ${!f.available?`<div class="banner amber">You're marked as unavailable, so clients won't see you in their match results. <button class="link" onclick="go('#/me')">Update availability</button></div>`:''}
- <div class="dash"><div>
+ ${freelancerVerifyCard(f)}<div class="dash"><div>
  ${myOffers().length?`<div class="secttl"><h2>Offers for you (${myOffers().length})</h2></div><div class="jlist">${myOffers().map(offerCard).join('')}</div>`:''}
  ${invs.length?`<div class="secttl"><h2>Invitations (${invs.length})</h2></div><div class="jlist">${invs.map(t=>{const p=pj(t.pid),m=score(f,p);return `<div class="card" style="border-color:var(--blue-b)"><div class="row between" style="align-items:flex-start"><div class="grow"><span class="chip tag">Invited by ${esc(p.client.replace(' (you)',''))}</span><h3 style="font-size:17px;margin:6px 0 2px">${esc(p.title)}</h3><div class="meta"><span>${btxt(p)}</span><span>${esc(p.level)}</span></div></div>${spill(m.total)}</div><p class="sm" style="margin:8px 0"><b>Why you fit:</b> ${esc(reasonFree(m))}</p><div class="row"><button class="btn sm" onclick="go('#/project/${p.id}');setTimeout(()=>openPropose('${p.id}'),50)">Submit proposal</button><button class="btn ghost sm" onclick="go('#/chat/${tkey(p.id,f.id)}')">Reply in chat</button><button class="btn plain sm" onclick="go('#/project/${p.id}')">View project</button></div></div>`}).join('')}</div>`:''}
  <div class="secttl"><h2>Best matches for you</h2><span class="mute sm">${ranked.length} open projects use your skills</span></div>
@@ -2462,25 +2583,25 @@ async function api(method,path,body){
 const tms=x=>x?Date.parse(x):null,num=x=>x==null?null:+x;
 API.sync=async function(){
  const s=await api('GET','/state'),me=s.me?s.me.id:null,cl=Object.fromEntries(s.clients.map(c=>[c.id,c]));
- const F=s.freelancers.map(f=>({id:fnum(f.id),_id:f.id,name:f.name,title:f.title,skills:f.skills||[],rate:+f.rate,years:f.years,rating:num(f.rating),jobs:f.jobs,available:f.available,hpw:f.hours_per_week,loc:f.location||'',bio:f.bio||'',jss:f.jss,connects:f.connects,private:!!f.private,record:f.record||null,
+ const F=s.freelancers.map(f=>({id:fnum(f.id),_id:f.id,name:f.name,title:f.title,skills:f.skills||[],rate:+f.rate,years:f.years,rating:num(f.rating),jobs:f.jobs,available:f.available,hpw:f.hours_per_week,loc:f.location||'',bio:f.bio||'',jss:f.jss,connects:f.connects,private:!!f.private,verify:f.verify_status||'none',record:f.record||null,
   port:(f.portfolio||[]).map(p=>({t:p.title,d:p.description||''})),emp:(f.employment||[]).map(e=>({role:e.role,co:e.company,from:e.from,to:e.to})),edu:(f.education||[]).map(e=>({school:e.school,deg:e.degree,yr:e.year})),cert:(f.certifications||[]).map(e=>({name:e.name,by:e.issuer,yr:e.year})),lang:(f.languages||[]).map(e=>({l:e.language,lv:e.level}))}));
- const P=s.projects.map(p=>{const c=cl[p.client_id]||{},mine=p.client_id===me;return{id:p.id,title:p.title,desc:p.description,skills:p.skills||[],auto:p.skills_auto,type:p.type,budget:+p.budget,rateMin:p.rate_min==null?undefined:+p.rate_min,rateMax:p.rate_max==null?undefined:+p.rate_max,hours:p.hours,level:p.level,duration:p.duration,deadline:p.deadline,questions:p.questions||[],cat:p.category,owner:mine?'me':'x',client:mine?c.name+' (you)':c.name,cr:num(c.rating),cn:c.hires,status:p.status,hired:p.hired_freelancer_id?fnum(p.hired_freelancer_id):undefined,ts:tms(p.created_at),extra:p.extra_proposals||0,took:API.took[p.id],nda:!!p.nda_required,brief:p.private_brief||'',briefLocked:!!p.brief_locked,managed:!!p.managed}});
+ const P=s.projects.map(p=>{const c=cl[p.client_id]||{},mine=p.client_id===me;return{id:p.id,title:p.title,desc:p.description,skills:p.skills||[],auto:p.skills_auto,type:p.type,budget:+p.budget,rateMin:p.rate_min==null?undefined:+p.rate_min,rateMax:p.rate_max==null?undefined:+p.rate_max,hours:p.hours,level:p.level,duration:p.duration,deadline:p.deadline,questions:p.questions||[],cat:p.category,owner:mine?'me':'x',client:mine?c.name+' (you)':c.name,cr:num(c.rating),cn:c.hires,cVerified:c.verify_status==='verified',cRecord:c.record||null,status:p.status,hired:p.hired_freelancer_id?fnum(p.hired_freelancer_id):undefined,ts:tms(p.created_at),extra:p.extra_proposals||0,took:API.took[p.id],nda:!!p.nda_required,brief:p.private_brief||'',briefLocked:!!p.brief_locked,managed:!!p.managed}});
  const Q=s.proposals.map(q=>({id:q.id,pid:q.project_id,fid:fnum(q.freelancer_id),cover:q.cover_letter,bid:+q.bid,days:q.days,status:q.status,ts:tms(q.created_at),answers:q.answers||[],links:q.links||[],connects:q.connects_spent,edited:tms(q.edited_at)}));
  const O=s.offers.map(o=>({id:o.id,pid:o.project_id,fid:fnum(o.freelancer_id),qid:o.proposal_id,type:o.type,ms:(o.milestones||[]).map(m=>({t:m.title,amt:+m.amount,due:m.due_date})),rate:num(o.rate),limit:o.weekly_limit,msg:o.message||'',status:o.status,ts:tms(o.created_at)}));
  const C=s.contracts.map(c=>({id:c.id,pid:c.project_id,fid:fnum(c.freelancer_id),oid:c.offer_id,type:c.type,rate:num(c.rate),limit:c.weekly_limit,status:c.status,ts:tms(c.started_at),endTs:tms(c.ended_at),terms:c.terms_version||'',termsTs:tms(c.terms_accepted_at),killFee:num(c.kill_fee),
-  ms:s.milestones.filter(m=>m.contract_id===c.id).sort((a,b)=>a.position-b.position).map(m=>({t:m.title,amt:+m.amount,due:m.due_date,st:m.status,note:m.note||'',link:m.link||'',changes:m.changes_requested||'',pos:m.position,subTs:tms(m.submitted_at)}))}));
- const R=s.reviews.map(r=>{const c=C.find(x=>x.id===r.contract_id)||{};return{cid:r.contract_id,pid:c.pid,fid:c.fid,dir:r.direction==='client_to_freelancer'?'c2f':'f2c',r:r.rating,t:r.body,ts:tms(r.created_at)}});
+  ms:s.milestones.filter(m=>m.contract_id===c.id).sort((a,b)=>a.position-b.position).map(m=>({t:m.title,amt:+m.amount,due:m.due_date,st:m.status,note:m.note||'',link:m.link||'',changes:m.changes_requested||'',pos:m.position,subTs:tms(m.submitted_at),auto:!!m.auto_approved}))}));
+ const R=s.reviews.map(r=>{const c=C.find(x=>x.id===r.contract_id)||{};return{cid:r.contract_id,pid:c.pid,fid:c.fid,dir:r.direction==='client_to_freelancer'?'c2f':'f2c',r:r.rating,t:r.body,ts:tms(r.created_at),sealed:!!r.sealed}});
  const TH={};s.threads.forEach(t=>{const n=fnum(t.freelancer_id),k=tkey(t.project_id,n);TH[k]={pid:t.project_id,fid:n,_id:t.id,invited:t.invited,
   msgs:s.messages.filter(m=>m.thread_id===t.id).map(m=>({f:{client:'c',freelancer:'f',system:'s'}[m.sender],t:m.body,ts:tms(m.created_at)})),
   read:{c:tms(t.client_read_at)||0,f:tms(t.freelancer_read_at)||0},auto:API.auto[k]||(API.auto[k]={c:false,f:false})}});
  const N=s.notifications.map(n=>({id:'n'+n.id,_id:n.id,to:n.recipient_type==='client'?(n.recipient_id===me?'c':'x'):fnum(n.recipient_id),t:n.body,link:n.link,ts:tms(n.created_at),read:n.read}));
  const SV={talent:s.saved_freelancers.filter(x=>x.client_id===me).map(x=>fnum(x.freelancer_id)),jobs:{}};
  s.saved_jobs.forEach(x=>{(SV.jobs[fnum(x.freelancer_id)]=SV.jobs[fnum(x.freelancer_id)]||[]).push(x.project_id)});
- API.me=s.me;API.meF=s.me_freelancer||null;API.world=s.world;
+ API.me=s.me;API.meF=s.me_freelancer||null;API.world=s.world;API.admin=!!s.admin;
  const ui=(D&&D.ui&&D.world===s.world)?D.ui:loadUi();
  if(s.world==='real')ui.fid=API.meF?fnum(API.meF.id):null;  // signed in: you are only ever your own freelancer
  const ND=(s.nda_signatures||[]).map(x=>({pid:x.project_id,fid:fnum(x.freelancer_id),name:x.signer_name,v:x.nda_version,ts:tms(x.signed_at)}));
- D={v:2,live:true,world:s.world,seq:(D&&D.seq)||100,fl:F,pr:P,props:Q,offers:O,contracts:C,reviews:R,th:TH,notes:N,saved:SV,ndas:ND,log:[],ui};
+ D={v:2,live:true,world:s.world,seq:(D&&D.seq)||100,fl:F,pr:P,props:Q,offers:O,contracts:C,reviews:R,th:TH,notes:N,saved:SV,ndas:ND,disputes:(s.disputes||[]).map(d=>({id:d.id,cid:d.contract_id,kind:d.kind,ms:d.milestone,by:d.raised_by,reason:d.reason,st:(d.statements||[]).map(x=>({by:x.by,t:x.text,ts:tms(x.at)})),status:d.status,resolution:d.resolution||'',ts:tms(d.created_at),rts:tms(d.resolved_at)})),access:(s.contract_access||[]).map(a=>({id:a.id,cid:a.contract_id,label:a.label,url:a.url||'',ts:tms(a.granted_at),rev:tms(a.revoked_at)})),log:[],ui};
 };
 function loadUi(){try{const u=JSON.parse(localStorage.getItem(uiKey())||'null');if(u)return u}catch(e){}return{role:null,fid:null}}
 // Run one action against the API, then reload from the database so the screen shows what was saved.

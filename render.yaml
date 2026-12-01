@@ -26,5 +26,7 @@ services:
         sync: false # the PUBLIC "sb_publishable_..." key; turns on Log in / Sign up
       - key: ANTHROPIC_API_KEY
         sync: false # optional: enables Claude-written explanations and proposal drafts
+      - key: ADMIN_EMAILS
+        sync: false # optional: comma-separated emails of the Gigwise team (opens the team console)
       - key: DEMO_RESET_ENABLED
         value: "false" # so visitors can't wipe everyone's data
