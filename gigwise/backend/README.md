@@ -18,14 +18,14 @@ The frontend (`gigwise/frontend/index.html`) uses this API when it's running (**
 | `app/learning.py` | Learns from outcomes: measures the score against hires and suggests weights |
 | `app/db.py` | Supabase connection, reads settings from `.env` |
 | `sql/schema.sql` | Database tables, to run once in Supabase |
-| `sql/002_login.sql`, `sql/003_nda.sql`, `sql/004_trust.sql` | Updates to run once, in order, after `schema.sql` |
+| `sql/002_login.sql`, `sql/003_nda.sql`, `sql/004_trust.sql`, `sql/005_trust2.sql` | Updates to run once, in order, after `schema.sql` |
 | `seed/` | Demo data and the script that loads it |
 | `tests/` | Checks that the Python score matches the frontend |
 | `.env.example` | Template for your settings. Your real `.env` is never committed |
 
 ## One-time setup
 
-**1. Create the tables.** In Supabase, open **SQL Editor → New query**, paste all of `sql/schema.sql`, and click **Run**. Then do the same with `sql/002_login.sql`, `sql/003_nda.sql` and `sql/004_trust.sql`, in that order.
+**1. Create the tables.** In Supabase, open **SQL Editor → New query**, paste all of `sql/schema.sql`, and click **Run**. Then do the same with `sql/002_login.sql`, `sql/003_nda.sql`, `sql/004_trust.sql` and `sql/005_trust2.sql`, in that order.
 
 **2. Add your keys.** Open `gigwise/backend/.env` and fill in:
 - `SUPABASE_SERVICE_ROLE_KEY`: in Supabase, go to **Project Settings → API Keys** and copy the **secret** key. Keep it private; it bypasses all security rules.
@@ -205,3 +205,30 @@ cd gigwise/backend && .venv/bin/python -m app.learning
 or open `/app/#/insights` on the live site. To apply a suggestion, change `WEIGHTS` in `app/matching.py` and `W` in
 `gigwise/frontend/index.html` together, run the tests, and log it in the changelog. The matches page also tells
 clients "So far, X% of hires went to a Strong or Top match" once there are at least 5 hires.
+
+## Verification, disputes, Code Vault, blind reviews and company trust scores (v2.7)
+
+- **The Gigwise team console** (`/app/#/admin`): for the emails in `ADMIN_EMAILS` (set it in `.env` and on Render).
+  Everyone else gets 403. It lists companies and freelancers waiting for verification, and open issues to decide.
+- **Verified companies:** `POST /clients/me/verify` with a GSTIN. The server checks the format and the mod-36
+  checksum; the team then checks it belongs to the company (GST portal) and approves with
+  `POST /admin/clients/{id}/verification`. Only the company itself sees its GSTIN.
+- **ID-verified freelancers:** `POST /freelancers/{id}/verify` asks for an ID check (the team checks ID on a short video
+  call) and approves with `POST /admin/freelancers/{id}/verification`.
+- **Disputes and the replacement guarantee:** `POST /contracts/{id}/disputes` (either side; a client can ask for a
+  replacement in the first 14 days before any work is approved), `POST /disputes/{id}/statements` (both sides), and
+  `POST /admin/disputes/{id}/resolve` (record a decision, approve the submitted work, or cancel the contract so the
+  project opens again). Automatic approval pauses while an issue is open.
+- **Code Vault:** `POST /contracts/{id}/access` records what the client shared (repo, server, docs) and when;
+  `POST /contracts/{id}/access/{access_id}/revoke` records removal. Ending a contract, or a freelancer backing out,
+  reminds the client to revoke anything still shared. It's a register and reminder; it doesn't change GitHub
+  permissions itself.
+- **Blind reviews:** a review stays sealed (hidden from the other side and from everyone else) until both sides have
+  reviewed or 14 days pass. The notification no longer includes the stars. Sealed reviews don't count in records.
+- **Company trust score:** each client in `GET /state` has `record` (`app/record.py`, `client_record`): hires, on-time
+  approvals (not left to automatic approval), contracts ended early, kill fees, rating from freelancers.
+- **Standard terms v2** (`gigwise-terms-2`): work stays the freelancer's until approved, shared access is used only for
+  the work and removed at the end, and disputes are decided by Gigwise.
+
+**Setup** (once): run `sql/005_trust2.sql` in the Supabase SQL Editor, and add `ADMIN_EMAILS` on Render. Until the SQL
+has run, everything else works; verification, disputes and the Code Vault say they need the update.

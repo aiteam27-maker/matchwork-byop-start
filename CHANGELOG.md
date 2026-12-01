@@ -9,6 +9,49 @@ A **small fix** bumps the last number (`v2.1` → `v2.1.1`).
 
 ---
 
+## v2.7 · 2026-12-01 · Verification, disputes, Code Vault, honest reviews, company trust scores
+
+**By:** aiteam27-maker with Claude Code
+**Why:** An NDA is expected; trust comes from proof and protection. Companies need to know who they're dealing with and
+control what they share. Freelancers need to know the client is real, fair and pays attention.
+
+**Added: for companies**
+- **Code Vault:** every repo, server or document the client shares is recorded on the contract with when it was shared and
+  when it was revoked. When a contract ends (or the freelancer backs out) the client is reminded to revoke what's still shared.
+- **ID-verified freelancers:** freelancers request an ID check; the Gigwise team approves; an "ID verified" badge appears.
+- **Replacement guarantee:** in the first 14 days, before any work is approved, the client can ask Gigwise for a replacement.
+  If Gigwise agrees, the contract is cancelled and the project opens again.
+
+**Added: for freelancers**
+- **Verified companies:** companies submit their GSTIN (format and checksum checked straight away), the Gigwise team confirms
+  it, and a "Verified company" badge shows on their projects.
+- **Company trust score** on every project: hires on Gigwise, how often the company approves work on time, contracts ended
+  early, and its rating from freelancers.
+- **Ownership label** on each milestone: the work stays the freelancer's until approved.
+
+**Added: for both**
+- **Fair disputes:** "Raise an issue" on any active contract. Both sides add their side, Gigwise decides (record a decision,
+  approve the work, or cancel), and automatic approval pauses meanwhile.
+- **Honest reviews:** neither side sees the other's review until both are written (or 14 days pass), so nobody retaliates.
+- **Contract timeline:** every event on the contract in order, with "Print or save as PDF".
+- **The Gigwise team console** at `/app/#/admin` for the emails in `ADMIN_EMAILS`: verifications and open issues.
+- Standard terms v2 (`gigwise-terms-2`) and the How Gigwise protects you page cover all of the above.
+
+**Changed**
+- `gigwise/frontend/index.html`, `gigwise/backend/app/main.py`, `gigwise/backend/app/record.py` (`client_record`),
+  `gigwise/backend/sql/005_trust2.sql` (new), `gigwise/backend/tests/test_trust2.py` (new, 7 tests),
+  `gigwise/backend/tests/fake_supabase.py`, `gigwise/backend/README.md`, `gigwise/backend/.env.example`, `render.yaml`.
+- Backing out and Gigwise-approved replacements share one function (`cancel_contract`); approving, by hand, by Gigwise or
+  automatically, still goes through `approve_and_advance`.
+- All tests pass. Checked against the real server with a company, a freelancer and a Gigwise admin signed in, and on the
+  offline demo on desktop and phone, day and night.
+
+**Setup needed:** run `gigwise/backend/sql/005_trust2.sql` in the Supabase SQL Editor, and add `ADMIN_EMAILS` (your team's
+emails) on Render.
+**Not built (needs partners):** real escrow payments (a licensed payment partner), automatic GitHub permissions (a GitHub App),
+and skill tests (test content). The Code Vault records and reminds; it doesn't change GitHub permissions itself.
+
+---
 ## v2.6.1 · 2026-12-01 · "Try an example" shows different kinds of projects
 
 **By:** aiteam27-maker with Claude Code

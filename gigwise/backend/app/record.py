@@ -57,3 +57,32 @@ def records_for(freelancer_ids: List[str], data: Dict[str, List[Dict[str, Any]]]
     projects = {p["id"]: p for p in data.get("projects", [])}
     return {fid: track_record(fid, data.get("contracts", []), data.get("milestones", []), data.get("reviews", []),
                               projects, backed_out.get(fid, 0)) for fid in freelancer_ids}
+
+
+def client_record(client_id: str, contracts: Iterable[Dict[str, Any]], milestones: Iterable[Dict[str, Any]],
+                  reviews: Iterable[Dict[str, Any]], projects: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+    """A company's trust score, so freelancers can choose good clients: hires, completed contracts, how often
+    it approves work on time (not left to automatic approval), contracts it ended early with a kill fee, and
+    its rating from freelancers. Counted only from contracts on Gigwise. The frontend has `clientRecord`."""
+    pids = {pid for pid, p in projects.items() if p.get("client_id") == client_id}
+    mine = [c for c in contracts if c["project_id"] in pids]
+    ids = {c["id"] for c in mine}
+    approved = [m for m in milestones if m["contract_id"] in ids and m["status"] == "approved"]
+    rated = [r["rating"] for r in reviews if r["contract_id"] in ids and r.get("direction") == "freelancer_to_client"]
+    early = [c for c in mine if c.get("kill_fee")]
+    return {
+        "hires": len(mine),
+        "completed": sum(c["status"] == "ended" and not c.get("kill_fee") for c in mine),
+        "approved_on_time": round(100 * sum(not m.get("auto_approved") for m in approved) / len(approved)) if approved else None,
+        "approvals": len(approved),
+        "ended_early": len(early),
+        "kill_fees": round(sum(float(c["kill_fee"]) for c in early), 2),
+        "rating": round(sum(rated) / len(rated), 1) if rated else None,
+        "reviews": len(rated),
+    }
+
+
+def client_records(client_ids: List[str], data: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Dict[str, Any]]:
+    projects = {p["id"]: p for p in data.get("projects", [])}
+    return {cid: client_record(cid, data.get("contracts", []), data.get("milestones", []), data.get("reviews", []), projects)
+            for cid in client_ids}

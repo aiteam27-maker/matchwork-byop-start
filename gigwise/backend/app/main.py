@@ -507,7 +507,7 @@ def get_project(project_id: str):
 
 
 # ---------------------------------------------------------------- trust: terms, protections, privacy, managed
-TERMS_VERSION = "gigwise-terms-1"
+TERMS_VERSION = "gigwise-terms-2"
 AUTO_APPROVE_DAYS = 7
 KILL_FEE_SHARE = 0.25  # of the milestone in progress, when the client ends a contract early
 GIGWISE = {"id": "c_gigwise", "name": "Gigwise (managed project)", "rating": None, "hires": 0}
@@ -557,7 +557,8 @@ def approve_and_advance(c, m, p, f, client_name: str, auto: bool = False):
     """Approve submitted work, start the next milestone, and tell both sides. Used by the client's
     Approve button and by automatic approval after AUTO_APPROVE_DAYS days without a response."""
     _, nxt = parallel(
-        lambda: db().table("milestones").update({"status": "approved"}).eq("id", m["id"]).execute(),
+        lambda: with_optional(lambda: db().table("milestones").update({"status": "approved", "auto_approved": auto}).eq("id", m["id"]).execute(),
+                              lambda: db().table("milestones").update({"status": "approved"}).eq("id", m["id"]).execute(), ["auto_approved"]),
         lambda: rows(db().table("milestones").select("*").eq("contract_id", c["id"]).eq("status", "pending")
                      .order("position").limit(1)))
     what = (f"“{m['title']}” was approved automatically after {AUTO_APPROVE_DAYS} days without a response"
@@ -585,8 +586,8 @@ def auto_approve_overdue() -> int:
            and datetime.fromisoformat(str(m["submitted_at"]).replace("Z", "+00:00")).timestamp() < cutoff]
     for m in due:
         c = one_any("contracts", m["contract_id"])
-        if not c or c["status"] != "active":
-            continue
+        if not c or c["status"] != "active" or open_dispute(c["id"]):
+            continue  # an open dispute pauses automatic approval until Gigwise decides
         p, f = one_any("projects", c["project_id"]), one_any("freelancers", c["freelancer_id"])
         if p and f:
             approve_and_advance(c, m, p, f, "", auto=True)
@@ -616,6 +617,104 @@ def my_hired_projects() -> set:
     if a.world != "real" or not a.freelancer:
         return set()
     return {c["project_id"] for c in rows(db().table("contracts").select("project_id").eq("freelancer_id", a.freelancer["id"]))}
+
+
+# ---------------------------------------------------------------- trust 2: verification, disputes, Code Vault, blind reviews
+REVIEW_SEAL_DAYS = 14      # a review stays hidden until the other side reviews too, or this many days pass
+REPLACEMENT_DAYS = 14      # a client can ask Gigwise for a replacement this soon after a contract starts
+GST_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def gstin_ok(g: str) -> bool:
+    """India GSTIN: 2-digit state, PAN, entity number, 'Z', check character (mod-36 checksum)."""
+    import re
+    g = (g or "").strip().upper()
+    if not re.fullmatch(r"\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]", g):
+        return False
+    total = 0
+    for i, ch in enumerate(g[:14]):
+        v = GST_CHARS.index(ch) * (2 if i % 2 else 1)
+        total += v // 36 + v % 36
+    return GST_CHARS[(36 - total % 36) % 36] == g[14]
+
+
+def admin_emails() -> set:
+    import os
+    return {e.strip().lower() for e in (os.getenv("ADMIN_EMAILS") or "").split(",") if e.strip()}
+
+
+def is_admin() -> bool:
+    a = actor()
+    return a.world == "real" and bool(a.user) and (a.user.get("email") or "").lower() in admin_emails()
+
+
+def require_admin():
+    if not is_admin():
+        raise HTTPException(403, "Only the Gigwise team can do this")
+
+
+def needs_update_005(run, what: str):
+    try:
+        return run()
+    except HTTPException:
+        raise
+    except Exception as e:
+        msg = str(e)
+        if any(k in msg for k in ("verify_status", "gstin", "disputes", "contract_access", "auto_approved")):
+            raise HTTPException(503, f"{what} needs a one-time database update: run gigwise/backend/sql/005_trust2.sql "
+                                     "in the Supabase SQL Editor.")
+        raise
+
+
+def open_dispute(contract_id: str) -> Optional[Dict[str, Any]]:
+    try:
+        r = rows(db().table("disputes").select("*").eq("contract_id", contract_id).eq("status", "open"))
+    except Exception:
+        return None
+    return r[0] if r else None
+
+
+def _ts(value: Any) -> float:
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except Exception:
+        return 0.0
+
+
+def sealed_reviews(reviews: List[Dict[str, Any]]) -> set:
+    """Ids of reviews still sealed: the other side hasn't reviewed yet and REVIEW_SEAL_DAYS haven't passed."""
+    by_contract: Dict[str, List[Dict[str, Any]]] = {}
+    for r in reviews:
+        by_contract.setdefault(r["contract_id"], []).append(r)
+    cutoff = datetime.now(timezone.utc).timestamp() - REVIEW_SEAL_DAYS * 86400
+    return {r["id"] for rs in by_contract.values() if len({x["direction"] for x in rs}) < 2
+            for r in rs if _ts(r.get("created_at")) > cutoff}
+
+
+def cancel_contract(c: Dict[str, Any], p: Dict[str, Any], f: Dict[str, Any], note: str):
+    """Cancel a contract before any work was approved: the project opens again for the client to hire
+    someone else. Used when a freelancer backs out and when Gigwise grants a replacement."""
+    client = one("clients", p["client_id"], "Client")
+    db().table("milestones").delete().eq("contract_id", c["id"]).execute()
+    db().table("contracts").delete().eq("id", c["id"]).execute()
+    parallel(
+        lambda: db().table("projects").update({"status": "open", "hired_freelancer_id": None}).eq("id", p["id"]).execute(),
+        lambda: db().table("clients").update({"hires": max(0, int(client["hires"] or 0) - 1)}).eq("id", client["id"]).execute(),
+        lambda: (db().table("offers").update({"status": "withdrawn"}).eq("id", c["offer_id"]).execute() if c.get("offer_id") else None),
+        lambda: db().table("proposals").update({"status": "withdrawn"}).eq("project_id", p["id"]).eq("freelancer_id", f["id"]).execute(),
+        lambda: thread_note(p["id"], f["id"], ("system", note)),
+    )
+
+
+def remind_revoke(c: Dict[str, Any], p: Dict[str, Any]):
+    """Code Vault: when a contract ends, remind the client to revoke anything still shared."""
+    try:
+        live = [a for a in rows(db().table("contract_access").select("*").eq("contract_id", c["id"])) if not a.get("revoked_at")]
+    except Exception:
+        return
+    if live:
+        notify("client", p["client_id"], f"Revoke access for “{p['title']}”: {', '.join(a['label'] for a in live)} "
+                                          f"{'is' if len(live) == 1 else 'are'} still shared", f"#/contract/{c['id']}")
 
 
 # ---------------------------------------------------------------- confidential projects (NDA)
@@ -1329,6 +1428,7 @@ def end_contract(contract_id: str, body: EndIn):
     message = f"{who} ended the contract for “{p['title']}”." + (
         f" Under the Gigwise terms you're owed a kill fee of ${fee:,.2f}." if fee else "") + " Leave feedback."
     ended = {"status": "ended", "ended_at": now_iso()}
+    remind_revoke(c, p)
     parallel(lambda: with_optional(lambda: db().table("contracts").update({**ended, **({"kill_fee": fee} if fee else {})}).eq("id", c["id"]).execute(),
                                    lambda: db().table("contracts").update(ended).eq("id", c["id"]).execute(), ["kill_fee"]),
              lambda: db().table("projects").update({"status": "ended"}).eq("id", p["id"]).execute(),
@@ -1352,20 +1452,222 @@ def back_out(contract_id: str, body: FreelancerAction):
         raise HTTPException(409, "This contract has already ended")
     if any(m["status"] in ("submitted", "approved") for m in ms):
         raise HTTPException(409, "You've already delivered work on this contract. End the contract instead.")
-    client = one("clients", p["client_id"], "Client")
-    db().table("milestones").delete().eq("contract_id", c["id"]).execute()
-    db().table("contracts").delete().eq("id", c["id"]).execute()
-    parallel(
-        lambda: db().table("projects").update({"status": "open", "hired_freelancer_id": None}).eq("id", p["id"]).execute(),
-        lambda: db().table("clients").update({"hires": max(0, int(client["hires"] or 0) - 1)}).eq("id", client["id"]).execute(),
-        lambda: (db().table("offers").update({"status": "withdrawn"}).eq("id", c["offer_id"]).execute() if c.get("offer_id") else None),
-        lambda: db().table("proposals").update({"status": "withdrawn"}).eq("project_id", p["id"]).eq("freelancer_id", f["id"]).execute(),
-        lambda: thread_note(p["id"], f["id"], ("system", f"{f['name']} backed out. The project is open again.")),
-        lambda: notify("client", p["client_id"], f"{f['name']} backed out of “{p['title']}”. It's open again, so you can hire someone else.",
-                       f"#/proposals/{p['id']}"),
-        lambda: log_event("backed_out", p, f),
-    )
+    remind_revoke(c, p)
+    cancel_contract(c, p, f, f"{f['name']} backed out. The project is open again.")
+    parallel(lambda: notify("client", p["client_id"], f"{f['name']} backed out of “{p['title']}”. It's open again, so you can hire someone else.",
+                            f"#/proposals/{p['id']}"),
+             lambda: log_event("backed_out", p, f))
     return {"backed_out": c["id"], "project": p["id"]}
+
+
+# ---------------------------------------------------------------- verification
+class GstinIn(BaseModel):
+    gstin: str = Field(min_length=15, max_length=15)
+
+
+class DecisionIn(BaseModel):
+    decision: Literal["verified", "rejected"]
+    note: str = Field("", max_length=500)
+
+
+@app.post("/clients/me/verify", tags=["trust"])
+def verify_company(body: GstinIn):
+    """A signed-in company submits its GSTIN. Gigwise checks the format and checksum here; a Gigwise admin
+    then checks it belongs to this company before the Verified badge appears."""
+    a = actor()
+    if a.world != "real" or not a.client:
+        raise HTTPException(403, "Sign in and set up your client profile first")
+    g = body.gstin.strip().upper()
+    if not gstin_ok(g):
+        raise HTTPException(422, "That isn't a valid GSTIN. Check the 15 characters and try again.")
+    return rows(needs_update_005(lambda: db().table("clients").update({"gstin": g, "verify_status": "pending"})
+                                  .eq("id", a.client["id"]), "Verification"))[0]
+
+
+@app.post("/freelancers/{freelancer_id}/verify", tags=["trust"])
+def verify_freelancer(freelancer_id: str):
+    """A freelancer asks for an ID check. A Gigwise admin checks their ID (on a short video call) and approves."""
+    f = as_freelancer(freelancer_id)
+    if actor().world != "real":
+        raise HTTPException(403, "Sign in to get verified")
+    return rows(needs_update_005(lambda: db().table("freelancers").update({"verify_status": "pending"}).eq("id", f["id"]),
+                                 "Verification"))[0]
+
+
+# ---------------------------------------------------------------- disputes and replacements
+class DisputeIn(BaseModel):
+    role: Literal["client", "freelancer"]
+    freelancer_id: Optional[str] = None
+    kind: Literal["dispute", "replacement"] = "dispute"
+    milestone: Optional[int] = None
+    reason: str = Field(min_length=10, max_length=2000)
+
+
+class StatementIn(BaseModel):
+    role: Literal["client", "freelancer"]
+    freelancer_id: Optional[str] = None
+    text: str = Field(min_length=2, max_length=2000)
+
+
+@app.post("/contracts/{contract_id}/disputes", status_code=201, tags=["trust"])
+def raise_dispute(contract_id: str, body: DisputeIn):
+    """Either side raises an issue on an active contract; a client can also ask for a replacement freelancer
+    in the first REPLACEMENT_DAYS days, before any work is approved. Automatic approval pauses until
+    Gigwise decides."""
+    c = one("contracts", contract_id, "Contract")
+    p, f = parallel(lambda: one("projects", c["project_id"], "Project"), lambda: one("freelancers", c["freelancer_id"], "Freelancer"))
+    check_role(body.role, p, c, body.freelancer_id)
+    if c["status"] != "active":
+        raise HTTPException(409, "This contract has ended")
+    if open_dispute(c["id"]):
+        raise HTTPException(409, "There's already an open issue on this contract")
+    if body.kind == "replacement":
+        if body.role != "client":
+            raise HTTPException(403, "Only the client can ask for a replacement")
+        ms = rows(db().table("milestones").select("status").eq("contract_id", c["id"]))
+        if any(m["status"] == "approved" for m in ms) or _ts(c["started_at"]) < datetime.now(timezone.utc).timestamp() - REPLACEMENT_DAYS * 86400:
+            raise HTTPException(409, f"Replacements are for the first {REPLACEMENT_DAYS} days, before any work is approved")
+    d = rows(needs_update_005(lambda: db().table("disputes").insert({
+        "contract_id": c["id"], "kind": body.kind, "milestone": body.milestone, "raised_by": body.role,
+        "reason": body.reason.strip(), "statements": [{"by": body.role, "text": body.reason.strip(), "at": now_iso()}]}),
+        "Disputes"))[0]
+    what = "asked Gigwise for a replacement freelancer" if body.kind == "replacement" else "raised an issue"
+    who = (one("clients", p["client_id"], "Client")["name"] if body.role == "client" else f["name"])
+    parallel(lambda: thread_note(p["id"], f["id"], ("system", f"{who} {what}. Gigwise will review it; automatic approval is paused.")),
+             lambda: (notify("freelancer", f["id"], f"{who} {what} on “{p['title']}”. Add your side.", f"#/contract/{c['id']}")
+                      if body.role == "client" else
+                      notify("client", p["client_id"], f"{who} {what} on “{p['title']}”. Add your side.", f"#/contract/{c['id']}")))
+    return d
+
+
+@app.post("/disputes/{dispute_id}/statements", tags=["trust"])
+def add_statement(dispute_id: str, body: StatementIn):
+    d = one_any("disputes", dispute_id)
+    if not d:
+        raise HTTPException(404, "Issue not found")
+    c = one("contracts", d["contract_id"], "Contract")
+    p = one("projects", c["project_id"], "Project")
+    check_role(body.role, p, c, body.freelancer_id)
+    if d["status"] != "open":
+        raise HTTPException(409, "This issue has been decided")
+    st = (d.get("statements") or []) + [{"by": body.role, "text": body.text.strip(), "at": now_iso()}]
+    return rows(db().table("disputes").update({"statements": st}).eq("id", d["id"]))[0]
+
+
+# ---------------------------------------------------------------- Code Vault: what was shared, and when it was revoked
+class AccessIn(BaseModel):
+    label: str = Field(min_length=2, max_length=120)
+    url: str = Field("", max_length=500)
+
+
+@app.post("/contracts/{contract_id}/access", status_code=201, tags=["trust"])
+def grant_access(contract_id: str, body: AccessIn):
+    c = one("contracts", contract_id, "Contract")
+    p, f = parallel(lambda: one("projects", c["project_id"], "Project"), lambda: one("freelancers", c["freelancer_id"], "Freelancer"))
+    check_role("client", p, c, None)
+    if c["status"] != "active":
+        raise HTTPException(409, "This contract has ended")
+    a = rows(needs_update_005(lambda: db().table("contract_access").insert(
+        {"contract_id": c["id"], "label": body.label.strip(), "url": body.url.strip() or None}), "Code Vault"))[0]
+    parallel(lambda: thread_note(p["id"], f["id"], ("system", f"Access shared: {a['label']}")),
+             lambda: notify("freelancer", f["id"], f"You now have access to {a['label']} for “{p['title']}”", f"#/contract/{c['id']}"))
+    return a
+
+
+@app.post("/contracts/{contract_id}/access/{access_id}/revoke", tags=["trust"])
+def revoke_access(contract_id: str, access_id: str):
+    c = one("contracts", contract_id, "Contract")
+    p, f = parallel(lambda: one("projects", c["project_id"], "Project"), lambda: one("freelancers", c["freelancer_id"], "Freelancer"))
+    check_role("client", p, c, None)
+    a = one_any("contract_access", access_id)
+    if not a or a["contract_id"] != c["id"]:
+        raise HTTPException(404, "Access not found")
+    if a.get("revoked_at"):
+        return a
+    a = rows(db().table("contract_access").update({"revoked_at": now_iso()}).eq("id", a["id"]))[0]
+    thread_note(p["id"], f["id"], ("system", f"Access revoked: {a['label']}"))
+    return a
+
+
+# ---------------------------------------------------------------- the Gigwise team's console (ADMIN_EMAILS)
+class ResolveIn(BaseModel):
+    resolution: str = Field(min_length=5, max_length=2000)
+    action: Literal["none", "approve_milestone", "cancel_contract"] = "none"
+
+
+@app.get("/admin/queue", tags=["admin"])
+def admin_queue():
+    """Everything waiting for the Gigwise team: verification requests and open issues."""
+    require_admin()
+    cl = rows(db().table("clients").select("*").eq("world", "real").eq("verify_status", "pending"))
+    fr = rows(db().table("freelancers").select("*").eq("world", "real").eq("verify_status", "pending"))
+    ds = rows(db().table("disputes").select("*").eq("status", "open"))
+    out = []
+    for d in ds:
+        c = one_any("contracts", d["contract_id"]) or {}
+        p = one_any("projects", c.get("project_id", "")) or {}
+        f = one_any("freelancers", c.get("freelancer_id", "")) or {}
+        client = one_any("clients", p.get("client_id", "")) or {}
+        if p.get("world") != "real":
+            continue
+        out.append({**d, "project_title": p.get("title"), "client_name": client.get("name"), "freelancer_name": f.get("name")})
+    hide = lambda r: {k: v for k, v in r.items() if k != "user_id"}
+    return {"clients": [hide(c) for c in cl], "freelancers": [hide(f) for f in fr], "disputes": out}
+
+
+@app.post("/admin/clients/{client_id}/verification", tags=["admin"])
+def decide_company(client_id: str, body: DecisionIn):
+    require_admin()
+    c = one_any("clients", client_id)
+    if not c:
+        raise HTTPException(404, "Client not found")
+    upd = {"verify_status": body.decision, "verified_at": now_iso() if body.decision == "verified" else None}
+    out = rows(db().table("clients").update(upd).eq("id", c["id"]))[0]
+    notify("client", c["id"], "Your company is verified on Gigwise." if body.decision == "verified"
+           else f"We couldn't verify your company yet. {body.note}".strip(), "#/client")
+    return out
+
+
+@app.post("/admin/freelancers/{freelancer_id}/verification", tags=["admin"])
+def decide_freelancer(freelancer_id: str, body: DecisionIn):
+    require_admin()
+    f = one_any("freelancers", freelancer_id)
+    if not f:
+        raise HTTPException(404, "Freelancer not found")
+    upd = {"verify_status": body.decision, "verified_at": now_iso() if body.decision == "verified" else None}
+    out = rows(db().table("freelancers").update(upd).eq("id", f["id"]))[0]
+    notify("freelancer", f["id"], "Your ID is verified on Gigwise." if body.decision == "verified"
+           else f"We couldn't verify your ID yet. {body.note}".strip(), "#/me")
+    return out
+
+
+@app.post("/admin/disputes/{dispute_id}/resolve", tags=["admin"])
+def resolve_dispute(dispute_id: str, body: ResolveIn):
+    """Gigwise decides: just a written decision, approve the disputed milestone, or cancel the contract
+    (a replacement): the project opens again for the client."""
+    require_admin()
+    d = one_any("disputes", dispute_id)
+    if not d or d["status"] != "open":
+        raise HTTPException(404, "Open issue not found")
+    c = one_any("contracts", d["contract_id"])
+    p = one_any("projects", c["project_id"]) if c else None
+    f = one_any("freelancers", c["freelancer_id"]) if c else None
+    if not (c and p and f):
+        raise HTTPException(404, "Contract not found")
+    st = (d.get("statements") or []) + [{"by": "gigwise", "text": body.resolution.strip(), "at": now_iso()}]
+    db().table("disputes").update({"status": "resolved", "resolution": body.resolution.strip(), "statements": st,
+                                   "resolved_at": now_iso()}).eq("id", d["id"]).execute()
+    if body.action == "approve_milestone":
+        ms = [m for m in rows(db().table("milestones").select("*").eq("contract_id", c["id"])) if m["status"] == "submitted"]
+        if ms:
+            approve_and_advance(c, ms[0], p, f, "Gigwise")
+    elif body.action == "cancel_contract":
+        remind_revoke(c, p)
+        cancel_contract(c, p, f, "Gigwise cancelled this contract after reviewing the issue. The project is open again.")
+    msg = f"Gigwise decided the issue on “{p['title']}”: {body.resolution.strip()}"
+    parallel(lambda: notify("client", p["client_id"], msg, f"#/matches/{p['id']}" if body.action == "cancel_contract" else f"#/contract/{c['id']}"),
+             lambda: notify("freelancer", f["id"], msg, "#/dashboard" if body.action == "cancel_contract" else f"#/contract/{c['id']}"))
+    return {"resolved": d["id"], "action": body.action}
 
 
 @app.post("/contracts/{contract_id}/reviews", status_code=201, tags=["contracts"])
@@ -1393,7 +1695,7 @@ def leave_review(contract_id: str, body: ReviewIn):
         new_rating = js_round1((float(old) * n + r) / (n + 1)) if old else float(r)
         new_jss = matching.js_round(((f.get("jss") or 100) * n + (100 if r >= 4 else r * 20)) / (n + 1))
         parallel(lambda: db().table("freelancers").update({"rating": new_rating, "jobs": n + 1, "jss": new_jss}).eq("id", f["id"]).execute(),
-                 lambda: notify("freelancer", f["id"], f"{client['name']} left you {r}★ feedback", f"#/contract/{c['id']}"),
+                 lambda: notify("freelancer", f["id"], f"{client['name']} left you feedback. You'll see it once you leave yours, or in {REVIEW_SEAL_DAYS} days.", f"#/contract/{c['id']}"),
                  lambda: log_event("review", p, f))
     else:
         n, old = int(client["hires"] or 1), client.get("rating")
@@ -1516,6 +1818,7 @@ _STATE_TABLES = {
     "offers": "created_at", "contracts": "started_at", "milestones": "position", "reviews": "created_at",
     "threads": "created_at", "messages": "created_at", "notifications": "created_at",
     "saved_jobs": "created_at", "saved_freelancers": "created_at", "nda_signatures": "signed_at",
+    "disputes": "created_at", "contract_access": "granted_at",
 }
 
 
@@ -1525,7 +1828,7 @@ def _load_table(item):
     try:
         return table, db().table(table).select("*").order(order).execute().data or []
     except Exception:
-        if table == "nda_signatures":  # 003_nda.sql not run yet: nobody has signed anything
+        if table in ("nda_signatures", "disputes", "contract_access"):  # an update not run yet: nothing to show
             return table, []
         raise
 
@@ -1575,10 +1878,26 @@ def scope_state(data: Dict[str, List[Dict[str, Any]]], a: Actor) -> Dict[str, An
         ndas = [s for s in data.get("nda_signatures", []) if pair_ok(s)]
     cset, tset = {c["id"] for c in out["contracts"]}, {t["id"] for t in out["threads"]}
     out["milestones"] = [m for m in data["milestones"] if m["contract_id"] in my_contracts]
-    out["reviews"] = [r for r in data["reviews"] if r["contract_id"] in cset]
+    # Disputes and Code Vault entries: only the two sides of each contract see them.
+    out["disputes"] = [d for d in data.get("disputes", []) if d["contract_id"] in my_contracts]
+    out["contract_access"] = [x for x in data.get("contract_access", []) if x["contract_id"] in my_contracts]
+    # Blind reviews: a review stays sealed until the other side reviews too (or REVIEW_SEAL_DAYS pass).
+    # Its author still sees it; in the demo everything is sent, marked sealed, and the page hides it.
+    sealed = sealed_reviews(data["reviews"])
+    def mine_review(r):
+        c = next((x for x in data["contracts"] if x["id"] == r["contract_id"]), None)
+        if not c or w != "real":
+            return False
+        if r["direction"] == "client_to_freelancer":
+            p = next((x for x in data["projects"] if x["id"] == c["project_id"]), {})
+            return bool(a.client and p.get("client_id") == a.client["id"])
+        return bool(a.freelancer and c["freelancer_id"] == a.freelancer["id"])
+    out["reviews"] = [{**r, "sealed": r["id"] in sealed} for r in data["reviews"] if r["contract_id"] in cset
+                      and (r["id"] not in sealed or w == "demo" or mine_review(r))]
     out["messages"] = [m for m in data["messages"] if m["thread_id"] in tset]
     hide = lambda r: {k: v for k, v in r.items() if k != "user_id"}  # never hand out login ids
-    out["clients"] = [hide(c) for c in clients]
+    my_client_id = a.client["id"] if a.client else None
+    out["clients"] = [{k: v for k, v in hide(c).items() if k != "gstin" or c["id"] == my_client_id} for c in clients]
     out["freelancers"] = [hide(f) for f in freelancers]
     if w == "real":
         # Freelancer privacy: full name and location only for yourself, and for clients you applied to or work for.
@@ -1595,6 +1914,7 @@ def scope_state(data: Dict[str, List[Dict[str, Any]]], a: Actor) -> Dict[str, An
             out["clients"].append(dict(GIGWISE))
     out["projects"] = projects
     out["nda_signatures"] = ndas
+    out["admin"] = w == "real" and bool(a.user) and (a.user.get("email") or "").lower() in admin_emails()
     out["world"] = w
     if w == "demo":
         out["me"] = next((c for c in clients if c.get("is_demo_user")), None)
@@ -1617,8 +1937,12 @@ def state():
     out = scope_state(data, a)
     # Verified work history: counted from every contract on Gigwise (before scoping, which hides other people's
     # contracts), but only the totals are sent, never the contracts themselves.
-    recs = record.records_for([f["id"] for f in out["freelancers"]], data, backed_out_counts())
+    sealed = sealed_reviews(data["reviews"])
+    open_data = {**data, "reviews": [r for r in data["reviews"] if r["id"] not in sealed]}
+    recs = record.records_for([f["id"] for f in out["freelancers"]], open_data, backed_out_counts())
     out["freelancers"] = [{**f, "record": recs.get(f["id"])} for f in out["freelancers"]]
+    crecs = record.client_records([c["id"] for c in out["clients"] if c["id"] != GIGWISE["id"]], open_data)
+    out["clients"] = [{**c, "record": crecs.get(c["id"])} for c in out["clients"]]
     if a.world == "demo" and not out["me"]:
         raise HTTPException(500, "No demo client found. Run the seed script: python -m seed.seed")
     return out
