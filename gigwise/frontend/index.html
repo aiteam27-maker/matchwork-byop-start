@@ -1400,7 +1400,7 @@ function fCard(f,m){
 /* ============ POST A PROJECT ============ */
 function vPost(){
  const d=S.draft||{},ty=d.type||'fixed';
- return `<div class="wrap narrow page"><div class="ph">${S.editing?`<div><h1>Edit project</h1><p class="mute">Anyone who applied or was invited will be told about the change.</p></div>`:`<div><h1>Post a project</h1><p class="mute">A few quick questions, then your shortlist.</p></div><button class="btn plain sm" onclick="fillExample()">Try an example</button>`}</div>
+ return `<div class="wrap narrow page"><div class="ph">${S.editing?`<div><h1>Edit project</h1><p class="mute">Anyone who applied or was invited will be told about the change.</p></div>`:`<div><h1>Post a project</h1><p class="mute">A few quick questions, then your shortlist.</p></div><button class="btn plain sm" onclick="fillExample()">${S.exI==null?'Try an example':'Try another example'}</button>`}</div>
  <div class="pp">
  <section class="pp-step"><span class="pp-n">1</span><div class="pp-body">
   <h2>What do you need?</h2>
@@ -1483,7 +1483,15 @@ function rateHint(){
 }
 const QSUG={'Web Development':'Share a link to a similar site or app you have built.','Mobile Development':'Which apps have you published to the App Store or Play Store?','AI & Machine Learning':'Describe an AI or machine learning project you have shipped.','Data Science & Analytics':'Share a dashboard or analysis you are proud of.','Design & Creative':'Share 2–3 portfolio pieces closest to this brief.','Writing & Translation':'Share a writing sample in a similar niche.','Sales & Marketing':'What results did your last similar campaign get?','E-commerce':'Share an online store you have built.','IT & DevOps':'Describe a system you set up or kept running.','Admin & Support':'What tools do you use day to day?','Finance & Accounting':'Which accounting tools are you certified in?','Legal':'Which jurisdictions do you work in?','Other':'What similar work have you done?'};
 function suggestQ(){const sk=S.postSkills.length?S.postSkills:detect(($('#f_title').value||'')+' '+($('#f_desc').value||''));const q=QSUG[catOf(sk)]||QSUG.Other;S.draft.questions=S.draft.questions||[];if(S.draft.questions.includes(q))return toast('Already added');S.draft.questions.push(q);render()}
-function fillExample(){const e=EX['AI fitness coaching app'];S.postSkills=[];S.draft={type:'fixed',title:e.title,desc:e.desc,budget:e.budget,hours:e.hours,deadline:isoIn(e.days),level:'Intermediate',duration:'1 to 3 months',questions:[QSUG[catOf(detect(e.title+' '+e.desc))]||QSUG.Other]};S.lastRoute=null;render();S.lastRoute='post/';toast('Example filled. Skills left blank so they get detected.')}
+/* Try an example: cycles through different kinds of work, starting at a random one */
+const POST_EX=[...Object.values(EX),
+{title:'Logo and brand kit for our café',desc:'We are opening a small café and need logo design, a colour palette, a menu design and Instagram post templates. Please share your branding work.',budget:800,hours:20,days:10},
+{title:'Marketing website for a dental clinic',desc:'A fast, responsive website for our dental clinic in React or Next.js, with an appointment booking form, a services page and basic SEO.',budget:1500,hours:40,days:21},
+{title:'Sales dashboard for our D2C brand',desc:'We want a dashboard that pulls our Shopify orders and ad spend into one place, built with Python and SQL, showing sales, repeat customers and return on ad spend.',budget:2000,hours:50,days:25},
+{title:'SEO blog posts for a skincare brand',desc:'Ten SEO blog posts of about 1,200 words for our skincare brand, with keyword research and a simple content plan. Friendly, expert tone.',budget:600,hours:25,days:20},
+{title:'Redesign of our banking app screens',desc:'Redesign the onboarding and money transfer screens of our banking app in Figma, with a small design system and a clickable prototype for user testing.',budget:3000,hours:80,days:30},
+{title:'WhatsApp ordering bot for a restaurant',desc:'A WhatsApp bot that takes food orders, shows the menu and sends order updates, built with Node.js and connected to our Google Sheets order list.',budget:1200,hours:35,days:18}];
+function fillExample(){S.exI=S.exI==null?Math.floor(Math.random()*POST_EX.length):(S.exI+1)%POST_EX.length;const e=POST_EX[S.exI];S.postSkills=[];S.draft={type:'fixed',title:e.title,desc:e.desc,budget:e.budget,hours:e.hours,deadline:isoIn(e.days),level:'Intermediate',duration:e.hours>80?'1 to 3 months':'Less than 1 month',questions:[QSUG[catOf(detect(e.title+' '+e.desc))]||QSUG.Other]};S.lastRoute=null;render();S.lastRoute='post/';toast('Example filled. Click again for a different one.')}
 function postProject(){
  const g=id=>$('#'+id),type=S.draft.type||'fixed',title=g('f_title').value.trim(),desc=g('f_desc').value.trim(),hoursIn=+g('f_hours').value,deadline=g('f_deadline').value;
  if(g('f_skill').value.trim())addSkill(g('f_skill').value);
