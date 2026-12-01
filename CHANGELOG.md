@@ -9,6 +9,22 @@ A **small fix** bumps the last number (`v2.1` → `v2.1.1`).
 
 ---
 
+## v2.6.1 · 2026-12-01 · "Try an example" shows different kinds of projects
+
+**By:** aiteam27-maker with Claude Code
+**Why:** "Try an example" on the posting page always filled in the AI fitness coaching app, so demos
+only ever showed one kind of project.
+
+**Changed** (`gigwise/frontend/index.html`)
+- The button now cycles through 9 example projects, starting at a random one: the AI fitness app,
+  Shopify store and help-center chatbot, plus a café brand kit, a dental clinic website, a sales
+  dashboard, SEO blog posts, a banking app redesign and a WhatsApp ordering bot.
+- After the first click it reads **Try another example**.
+- Each example sets its own hours and project length, so "How big is it?" and the matches fit it.
+- The home page's quick-search list is unchanged.
+
+---
+
 ## v2.6 · 2026-11-30 · Verified work history and a match score that learns from outcomes
 
 **By:** aiteam27-maker with Claude Code
